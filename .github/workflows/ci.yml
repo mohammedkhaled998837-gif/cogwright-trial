@@ -89,7 +89,8 @@ jobs:
             sleep 1
           done
       - name: Health answers ok
-        run: curl -fsS http://127.0.0.1:8080/health | tee /tmp/health.json | grep -q '"ok": true'
+        run: |
+          curl -fsS http://127.0.0.1:8080/health | tee /tmp/health.json | grep -q '"ok": true'
       - name: Metrics carry the command the other process ran
         run: |
           uv run cogwright --db /tmp/ci.db doctor --json > /dev/null
