@@ -38,7 +38,18 @@ CHANGELOG = Path("CHANGELOG.md")
 GATES: tuple[tuple[str, tuple[str, ...]], ...] = (
     # The coverage floor is the same number the workflow enforces, so a tree that
     # would fail CI on coverage cannot be tagged here.
-    ("tests", (sys.executable, "-m", "pytest", "-q", "--cov", "--cov-fail-under=97")),
+    (
+        "tests",
+        (
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "--cov",
+            "--cov-config=pyproject.toml",
+            "--cov-fail-under=97",
+        ),
+    ),
     ("lint", (sys.executable, "-m", "ruff", "check", ".")),
     ("format", (sys.executable, "-m", "ruff", "format", "--check", ".")),
     ("types", (sys.executable, "-m", "mypy")),

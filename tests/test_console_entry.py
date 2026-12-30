@@ -7,6 +7,7 @@ tests start a real process per command group and read what comes back.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -15,6 +16,8 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# Python can't open a socket or read random numbers on Windows without this one.
+WINDOWS_NEEDS = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 GROUPS = sorted(
     set(
         re.findall(
@@ -29,6 +32,7 @@ GROUPS = sorted(
 def _run(*arguments: str, env_db: Path | None = None) -> subprocess.CompletedProcess[str]:
     environment = {
         "PATH": "/usr/bin:/bin",
+        **WINDOWS_NEEDS,
         "PYTHONPATH": str(ROOT / "src"),
         "COGWRIGHT_ACTOR": "ops",
         "COGWRIGHT_LOG_LEVEL": "error",
@@ -89,6 +93,7 @@ def _run_with(
 ) -> subprocess.CompletedProcess[str]:
     environment = {
         "PATH": "/usr/bin:/bin",
+        **WINDOWS_NEEDS,
         "PYTHONPATH": str(ROOT / "src"),
         "COGWRIGHT_ACTOR": "ops",
         "COGWRIGHT_LOG_LEVEL": "error",

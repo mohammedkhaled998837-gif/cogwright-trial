@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -400,6 +401,7 @@ def test_the_console_entry_point_counts_the_command_the_operator_typed(
     assert [(str(row["command"]), int(row["runs"])) for row in rows] == [("doctor", 1)]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no SIGTERM to send a process")
 def test_the_server_stops_on_a_sigterm_like_a_container_sends(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

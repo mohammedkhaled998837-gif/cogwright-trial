@@ -8,7 +8,7 @@ from cogwright.store import export, export_columns
 def test_the_export_reads_the_declared_columns() -> None:
     """The module the export composes is the one that declares them."""
     assert export.EXPORT_COLUMNS is export_columns.EXPORT_COLUMNS
-    assert export._QUERIES is export_columns._QUERIES
+    assert vars(export)["_QUERIES"] is export_columns._QUERIES
 
 
 def test_every_declared_entity_has_a_statement() -> None:

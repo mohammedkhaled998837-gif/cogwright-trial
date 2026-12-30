@@ -10,15 +10,17 @@ from tests.workshop import Workshop
 from cogwright.domain.quoting import QuotingService
 from cogwright.domain.reports import ReportService
 from cogwright.specs.clock import FixedClock, from_iso
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
 def test_a_quotation_good_until_today_is_on_the_list_this_evening(
-    shop: Workshop, database, audit
+    shop: Workshop, database: Database, audit: AuditTrail
 ) -> None:
     """One rule, two readers: the acceptance path honours the last day, so the list must show it."""
     order = shop.released()
@@ -33,7 +35,9 @@ def test_a_quotation_good_until_today_is_on_the_list_this_evening(
     assert listed[0].work_order.startswith("WO-")
 
 
-def test_the_window_does_not_reach_past_its_last_day(shop: Workshop, database, audit) -> None:
+def test_the_window_does_not_reach_past_its_last_day(
+    shop: Workshop, database: Database, audit: AuditTrail
+) -> None:
     """A window of no days ends with today, so an offer good for another five days is not in it."""
     order = shop.released()
     quoting = QuotingService(database, shop.clock, audit, quote_valid_days=30)

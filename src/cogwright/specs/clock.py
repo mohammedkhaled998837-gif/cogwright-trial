@@ -25,8 +25,10 @@ ISO_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d
 class Clock(Protocol):
     """A source of the current instant, always timezone-aware and in UTC."""
 
-    #: The calendar the shop reads its days in.
-    zone: str
+    @property
+    def zone(self) -> str:
+        """The calendar the shop reads its days in."""
+        ...
 
     def now(self) -> datetime:
         """The current instant."""

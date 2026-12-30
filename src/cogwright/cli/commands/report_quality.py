@@ -12,7 +12,7 @@ import click
 
 from cogwright.cli.boards import Board, emit_board
 from cogwright.cli.commands.report_quality_faults import (
-    MAX_WITHIN_DAYS,  # noqa: F401 - re-exported
+    MAX_WITHIN_DAYS,
     repeat_faults_command,
     rework_command,
 )
@@ -24,6 +24,15 @@ from cogwright.domain.report_types import (
     StateCycle,
 )
 from cogwright.specs.errors import NoResultError, UsageError
+
+__all__ = [
+    "MAX_WITHIN_DAYS",
+    "collection_command",
+    "cycle_command",
+    "register",
+    "repeat_faults_command",
+    "rework_command",
+]
 
 
 def register(group: click.Group) -> None:

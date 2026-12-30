@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from cogwright.store.database import Database
 from cogwright.store.reports_cash import CashQueries
 from cogwright.store.reports_cash_account import CASH_SPANS, CashByAccount
 
@@ -23,7 +24,7 @@ def test_the_cash_queries_carry_the_account_reads() -> None:
     assert hasattr(CashQueries, "cash_by_customer")
 
 
-def test_an_unknown_span_is_refused_by_both_reads(database) -> None:
+def test_an_unknown_span_is_refused_by_both_reads(database: Database) -> None:
     """One guard for the two reads: neither can be handed a span the module does not know."""
     queries = CashQueries(database)
     with pytest.raises(ValueError, match="unknown span"):

@@ -6,16 +6,19 @@ import pytest
 from tests.workshop import Workshop
 
 from cogwright.domain.reports import ReportService
+from cogwright.specs.clock import FixedClock
 from cogwright.specs.money import Money
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
 @pytest.fixture
-def reports(database, clock) -> ReportService:
+def reports(database: Database, clock: FixedClock) -> ReportService:
     return ReportService(database, clock, "USD")
 
 

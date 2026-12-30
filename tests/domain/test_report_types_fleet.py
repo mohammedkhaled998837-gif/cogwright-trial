@@ -10,7 +10,6 @@ from cogwright.domain.report_types_fleet import (
     StatusFleet,
     TechnicianHours,
 )
-from cogwright.specs.hours import Hours
 from cogwright.specs.money import Money
 
 
@@ -59,10 +58,10 @@ def test_a_parts_month_keeps_the_margin() -> None:
 
 
 def test_a_technician_hours_line_carries_what_the_hours_sold_for() -> None:
-    row = TechnicianHours(technician="tech", lines=3, hours=Hours(700), value=Money(24000, "USD"))
-    assert row.hours == Hours(700)
+    row = TechnicianHours(technician="tech", lines=3, hours=7.0, value=Money(24000, "USD"))
+    assert row.hours == 7.0
 
 
 def test_a_labour_month_adds_the_lines_up() -> None:
-    row = LabourMonth(month="2026-03", lines=3, hours=Hours(1200), value=Money(24000, "USD"))
+    row = LabourMonth(month="2026-03", lines=3, hours=12.0, value=Money(24000, "USD"))
     assert row.lines == 3

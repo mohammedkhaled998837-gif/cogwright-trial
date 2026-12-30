@@ -10,15 +10,17 @@ from tests.workshop import Workshop
 from cogwright.domain.tooling import ToolService
 from cogwright.specs.clock import FixedClock
 from cogwright.specs.enums import ToolKind
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
 def test_an_instrument_that_lapses_today_stays_on_the_list_all_day(
-    shop: Workshop, database, audit
+    shop: Workshop, database: Database, audit: AuditTrail
 ) -> None:
     """It lapses at five in the morning and the shift runs all day: a list that drops it at the
     hour it lapses is a list nobody is warned by."""
@@ -37,7 +39,9 @@ def test_an_instrument_that_lapses_today_stays_on_the_list_all_day(
     assert [tool.serial for tool in evening.due_for_calibration(within_days=0)] == ["TW-001"]
 
 
-def test_the_window_is_counted_in_the_shop_days(shop: Workshop, database, audit) -> None:
+def test_the_window_is_counted_in_the_shop_days(
+    shop: Workshop, database: Database, audit: AuditTrail
+) -> None:
     """An instrument lapsing a minute after the shop's midnight belongs to tomorrow, not today."""
     tools = ToolService(database, shop.clock, audit)
     tools.register(

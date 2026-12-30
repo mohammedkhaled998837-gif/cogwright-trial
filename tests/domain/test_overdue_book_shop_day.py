@@ -11,10 +11,12 @@ from cogwright.domain.reports import ReportService
 from cogwright.specs.clock import FixedClock, from_iso, to_iso
 from cogwright.specs.collections import step_for
 from cogwright.specs.money import Money
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
@@ -66,8 +68,10 @@ def test_the_overdue_book_can_be_read_by_the_notice_it_has_earned(shop: Workshop
     reports = ReportService(shop.database, FixedClock(moment, "Africa/Cairo"), "USD")
 
     rows = reports.overdue_by_step()
+    step = step_for(30)
 
-    assert [row.step for row in rows] == [step_for(30).code]
+    assert step is not None
+    assert [row.step for row in rows] == [step.code]
     assert rows[0].invoices == 1
     assert rows[0].oldest_days == 30
     assert rows[0].due == sum((bill.due for bill in reports.overdue_invoices()), Money(0))

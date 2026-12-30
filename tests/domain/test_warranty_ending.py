@@ -10,14 +10,18 @@ from tests.workshop import Workshop
 from cogwright.domain.equipment import EquipmentService
 from cogwright.specs.clock import FixedClock
 from cogwright.specs.errors import ValidationError
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
-def test_a_warranty_ending_inside_the_window_is_listed(shop: Workshop, database, audit) -> None:
+def test_a_warranty_ending_inside_the_window_is_listed(
+    shop: Workshop, database: Database, audit: AuditTrail
+) -> None:
     """The fixture unit was commissioned in 2023 with twelve months, so it ended long ago."""
     assert shop.equipment.warranties_ending(within_days=3650) == []
 

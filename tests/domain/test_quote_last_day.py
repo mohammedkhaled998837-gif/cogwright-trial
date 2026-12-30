@@ -9,14 +9,18 @@ from tests.workshop import Workshop
 
 from cogwright.domain.quoting import QuotingService
 from cogwright.specs.clock import FixedClock, from_iso
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
-def test_an_order_placed_on_the_last_day_is_accepted(shop: Workshop, database, audit) -> None:
+def test_an_order_placed_on_the_last_day_is_accepted(
+    shop: Workshop, database: Database, audit: AuditTrail
+) -> None:
     """The offer was raised at five in the morning and good for thirty days, so the thirtieth day
     is a whole day: an order that afternoon is inside the offer."""
     order = shop.released()
@@ -31,7 +35,9 @@ def test_an_order_placed_on_the_last_day_is_accepted(shop: Workshop, database, a
     assert accepted.state.value == "accepted"
 
 
-def test_the_day_after_the_offer_is_refused(shop: Workshop, database, audit) -> None:
+def test_the_day_after_the_offer_is_refused(
+    shop: Workshop, database: Database, audit: AuditTrail
+) -> None:
     """A day later is outside the offer, and the shop has to re-quote."""
     order = shop.released()
     quoting = QuotingService(database, shop.clock, audit, quote_valid_days=30)

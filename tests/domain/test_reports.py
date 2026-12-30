@@ -10,7 +10,7 @@ from tests.workshop import Workshop
 from cogwright.domain.collections import CollectionsService
 from cogwright.domain.report_types import ClassMarginRow, ClassStockRow
 from cogwright.domain.reports import ReportService, aging_bucket
-from cogwright.domain.reports_money import period_label
+from cogwright.domain.reports_money_helpers import period_label
 from cogwright.domain.workorders import WorkOrderService
 from cogwright.specs.clock import FixedClock
 from cogwright.specs.enums import (

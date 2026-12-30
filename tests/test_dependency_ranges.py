@@ -68,4 +68,4 @@ def test_the_runtime_requirements_are_declared() -> None:
     """The package imports what it declares, and declares what it imports."""
     runtime = _requirements()["project"]
     names = {re.split(r"[<>=!~\[]", requirement)[0].strip() for requirement in runtime}
-    assert names == {"click", "structlog", "prometheus-client", "sentry-sdk"}
+    assert names == {"click", "structlog", "prometheus-client", "sentry-sdk", "tzdata"}

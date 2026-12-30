@@ -67,7 +67,7 @@ jobs:
       - name: Install
         run: uv sync --locked --extra dev --python ${{ matrix.python }}
       - name: Tests with coverage gate
-        run: uv run --python ${{ matrix.python }} pytest --cov --cov-report=term-missing --cov-fail-under=97
+        run: uv run --python ${{ matrix.python }} pytest --cov --cov-config=pyproject.toml --cov-report=term-missing --cov-fail-under=97
 
   observability:
     name: Health and metrics surface

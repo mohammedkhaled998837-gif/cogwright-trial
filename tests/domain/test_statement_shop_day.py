@@ -9,10 +9,12 @@ from tests.workshop import Workshop
 
 from cogwright.domain.statements import StatementService
 from cogwright.specs.clock import FixedClock
+from cogwright.store.audit import AuditTrail
+from cogwright.store.database import Database
 
 
 @pytest.fixture
-def shop(database, clock, audit) -> Workshop:
+def shop(database: Database, clock: FixedClock, audit: AuditTrail) -> Workshop:
     return Workshop(database, clock, audit)
 
 
