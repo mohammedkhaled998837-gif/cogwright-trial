@@ -1,0 +1,57 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+*.whl
+
+# Virtual environments
+.venv/
+venv/
+virtualenv/
+.tox/
+
+# Test, coverage and type-check artefacts
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Runtime data: the local database, backups and logs are machine state, never source
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite3
+*.bak
+*.log
+logs/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Editor and OS noise
+.DS_Store
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+
+# Internal working notes are never product content
+STATE.md
+TODO.md
+PLAN.md
+NOTES.md
+SCRATCH.md
+JOURNAL.md
+PROGRESS.md
+WORKLOG.md

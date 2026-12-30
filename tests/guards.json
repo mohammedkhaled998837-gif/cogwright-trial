@@ -1,0 +1,178 @@
+{
+  "guards": {
+    "tests/test_docs_examples.py": [
+      "test_the_runbook_documents_a_usable_number_of_commands",
+      "test_every_documented_command_runs",
+      "test_the_readme_command_table_matches_the_registered_groups",
+      "test_the_walkthrough_runs_from_start_to_finish"
+    ],
+    "tests/test_cli_surface.py": [
+      "test_the_reference_and_the_parser_list_the_same_commands",
+      "test_every_documented_command_resolves_in_the_parser",
+      "test_a_command_named_in_the_changelog_is_a_command_that_exists"
+    ],
+    "tests/test_suite_shape.py": [
+      "test_the_named_guards_are_still_in_their_files"
+    ],
+    "tests/test_release.py": [
+      "test_a_dirty_tree_is_refused",
+      "test_a_version_the_package_does_not_declare_is_refused",
+      "test_an_existing_tag_is_never_made_again",
+      "test_a_red_gate_is_refused",
+      "test_a_suite_below_the_recorded_floor_is_refused",
+      "test_a_guard_file_that_lost_a_guard_is_refused",
+      "test_a_file_whose_mtime_was_put_back_still_counts_as_a_change",
+      "test_staged_work_is_not_a_clean_tree",
+      "test_an_untracked_file_is_not_a_clean_tree",
+      "test_the_release_writes_a_bundle_of_the_whole_history",
+      "test_a_bundle_that_cannot_be_written_does_not_undo_the_tag",
+      "test_the_gates_leave_a_ledger_bound_to_the_tree",
+      "test_a_tree_that_moved_after_the_gates_is_refused",
+      "test_a_ledger_older_than_the_limit_is_refused",
+      "test_a_ledger_from_a_different_gate_list_is_refused",
+      "test_reusing_the_gates_needs_a_ledger",
+      "test_reusing_the_gates_on_the_same_tree_tags"
+    ],
+    "tests/domain/test_report_agreement.py": [
+      "test_every_owed_figure_agrees_after_a_payment_and_a_credit",
+      "test_the_tax_report_agrees_with_the_notes_it_came_from",
+      "test_a_void_bill_is_owed_by_nobody"
+    ],
+    "tests/domain/test_aging_and_board.py": [
+      "test_the_report_and_the_board_bucket_the_same_debt",
+      "test_the_board_and_the_report_agree_on_how_late_an_invoice_is",
+      "test_the_report_can_be_asked_about_a_past_day"
+    ],
+    "tests/domain/test_refund_tax.py": [
+      "test_a_refund_then_a_credit_returns_the_tax_of_the_credit_only",
+      "test_a_credit_then_a_refund_leaves_the_bill_owing_again",
+      "test_a_refund_without_a_credit_leaves_the_tax_where_it_was",
+      "test_a_credited_bill_cannot_then_be_voided",
+      "test_tax_credited_off_an_older_bill_does_not_make_the_window_negative"
+    ],
+    "tests/test_console_entry.py": [
+      "test_the_entry_point_answers_for_the_root_command",
+      "test_every_group_answers_from_a_real_process",
+      "test_a_real_process_writes_its_counter_under_its_own_name",
+      "test_the_installed_command_is_the_module_entry_point",
+      "test_the_module_form_returns_the_documented_status",
+      "test_the_documented_status_is_the_status_a_process_returns"
+    ],
+    "tests/domain/test_receipts.py": [
+      "test_a_receipt_spreads_over_what_is_left_after_credit_notes"
+    ],
+    "tests/domain/test_backup.py": [
+      "test_a_restore_that_cannot_swap_leaves_the_database_untouched"
+    ],
+    "tests/cli/test_data_cli.py": [
+      "test_an_export_that_cannot_be_swapped_leaves_no_file_behind"
+    ],
+    "tests/test_observability.py": [
+      "test_the_server_stops_on_a_sigterm_like_a_container_sends"
+    ],
+    "tests/domain/test_money_interactions.py": [
+      "test_settling_is_one_rule"
+    ],
+    "tests/test_every_command_answers.py": [
+      "test_a_command_answers_instead_of_raising",
+      "test_every_command_answers_on_a_database_that_has_a_shop_in_it"
+    ],
+    "tests/cli/test_import_files.py": [
+      "test_a_file_in_another_encoding_is_a_usage_error",
+      "test_a_row_with_more_values_than_the_header_is_a_usage_error",
+      "test_a_file_with_no_header_is_a_usage_error"
+    ],
+    "tests/domain/test_reports.py": [
+      "test_the_overdue_report_can_be_asked_about_a_past_day",
+      "test_the_revenue_window_can_end_on_a_past_day"
+    ],
+    "tests/test_gate_consistency.py": [
+      "test_every_local_gate_blocks_the_tag",
+      "test_every_local_gate_blocks_the_push",
+      "test_the_local_gates_run_the_same_numbers",
+      "test_no_ci_only_gate_blocks_the_tag",
+      "test_the_ci_only_gates_are_documented",
+      "test_only_the_recorded_exception_is_not_blocking"
+    ],
+    "tests/test_audit_runtime.py": [
+      "test_the_export_keeps_the_development_group_out",
+      "test_the_audit_runs_against_the_exported_file",
+      "test_a_clean_runtime_set_is_no_problem",
+      "test_an_advisory_in_the_runtime_set_is_refused",
+      "test_an_empty_runtime_set_is_refused",
+      "test_export_only_prints_the_set"
+    ],
+    "tests/domain/test_write_off.py": [
+      "test_writing_off_the_balance_clears_what_is_owed",
+      "test_a_partial_write_off_leaves_the_rest_owed",
+      "test_a_write_off_larger_than_the_balance_is_refused",
+      "test_a_write_off_needs_a_reason",
+      "test_a_void_invoice_cannot_be_written_off",
+      "test_a_write_off_in_another_currency_is_refused",
+      "test_a_written_off_invoice_is_no_longer_owed_by_any_report",
+      "test_a_write_off_gets_its_own_row",
+      "test_a_partial_write_off_records_only_what_was_given_up",
+      "test_the_statement_shows_the_write_off_and_closes_lower",
+      "test_money_that_arrives_after_the_write_off_is_a_recovery",
+      "test_a_recovery_is_recorded_with_what_came_back",
+      "test_a_payment_beyond_the_balance_and_the_write_off_is_refused",
+      "test_a_partial_write_off_leaves_the_rest_payable",
+      "test_the_totals_group_the_write_offs_by_account",
+      "test_the_totals_take_a_window_on_the_decision",
+      "test_the_write_off_is_bucketed_by_how_late_the_bill_was",
+      "test_the_ageing_board_shows_both_what_is_owed_and_what_was_given_up",
+      "test_the_ageing_board_keeps_owed_and_given_up_apart",
+      "test_writing_off_a_bill_twice_says_so",
+      "test_a_window_of_no_days_is_refused",
+      "test_a_written_off_bill_cannot_be_voided",
+      "test_crediting_what_is_left_of_a_written_off_bill_is_refused",
+      "test_a_recovery_gets_its_own_row",
+      "test_a_plain_payment_records_no_recovery",
+      "test_the_recovery_report_says_what_came_back",
+      "test_the_recovery_report_takes_a_window",
+      "test_the_ageing_board_shows_what_came_back_too",
+      "test_a_recovery_is_bucketed_by_how_late_the_bill_was",
+      "test_the_net_report_keeps_the_two_sides_apart",
+      "test_an_account_that_only_paid_back_still_appears",
+      "test_the_net_window_counts_a_quarter_without_double_counting",
+      "test_a_window_that_ends_before_it_starts_is_refused",
+      "test_a_window_date_must_look_like_a_date",
+      "test_a_board_for_a_past_day_ignores_later_decisions",
+      "test_a_board_for_a_past_day_ignores_money_that_came_back_later",
+      "test_the_write_off_buckets_take_a_window",
+      "test_the_book_keeps_the_position_and_the_movements_apart",
+      "test_the_book_takes_a_window",
+      "test_the_statement_shows_the_recovery_apart_from_the_payment",
+      "test_the_book_per_account_keeps_the_three_figures_apart",
+      "test_the_book_per_account_shows_an_account_that_only_owes",
+      "test_the_book_per_account_takes_a_window",
+      "test_a_preview_says_what_the_write_off_would_leave",
+      "test_a_preview_applies_the_same_refusals_as_the_write",
+      "test_a_preview_of_a_written_off_bill_is_refused",
+      "test_a_credit_preview_says_what_the_note_would_do",
+      "test_a_credit_preview_refuses_what_the_credit_would_refuse",
+      "test_a_refund_preview_says_what_paying_back_would_leave",
+      "test_a_refund_preview_refuses_what_the_refund_would_refuse",
+      "test_a_payment_preview_says_what_it_would_leave",
+      "test_a_payment_preview_refuses_what_the_payment_would_refuse",
+      "test_the_bill_list_takes_the_same_window",
+      "test_the_statement_document_counts_the_decisions_and_the_money_back",
+      "test_the_book_position_can_be_read_as_it_stood",
+      "test_a_past_balance_ignores_money_recorded_after_it",
+      "test_a_past_balance_adds_back_a_refund"
+    ],
+    "tests/test_fresh_install.py": [
+      "test_the_gate_builds_an_environment_installs_and_runs_the_suite",
+      "test_the_install_uses_the_development_extra",
+      "test_a_failing_install_stops_before_the_suite",
+      "test_a_failing_suite_is_a_problem",
+      "test_a_failing_environment_is_a_problem"
+    ],
+    "tests/test_dependency_ranges.py": [
+      "test_every_requirement_names_an_upper_bound",
+      "test_every_requirement_names_a_lower_bound",
+      "test_the_runtime_requirements_are_declared"
+    ]
+  },
+  "test_floor": 736
+}

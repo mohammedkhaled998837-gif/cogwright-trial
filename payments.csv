@@ -1,0 +1,2 @@
+invoice_number,customer_code,paid_at,amount,actor
+INV-2026-00001,ACME,2026-12-30T02:24:08.008Z,100.00,runbook

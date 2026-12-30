@@ -1,0 +1,40 @@
+services:
+  cogwright:
+    build: .
+    image: cogwright:local
+    environment:
+      COGWRIGHT_DB: /data/cogwright.db
+      COGWRIGHT_LOG_LEVEL: info
+      COGWRIGHT_CURRENCY: USD
+      # Set to an error-tracking DSN to report crashes; empty means no reporting.
+      COGWRIGHT_SENTRY_DSN: ${COGWRIGHT_SENTRY_DSN:-}
+      COGWRIGHT_ENV: ${COGWRIGHT_ENV:-production}
+    volumes:
+      - cogwright-data:/data
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=4).status == 200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:v2.54.1
+    profiles: ["observability"]
+    volumes:
+      - ./deploy/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on:
+      cogwright:
+        condition: service_healthy
+
+volumes:
+  cogwright-data:
