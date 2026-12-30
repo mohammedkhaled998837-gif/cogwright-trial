@@ -14,6 +14,7 @@ dependencies. Everything else about it is local: no container, no service, no cr
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
@@ -40,10 +41,11 @@ def _tail(result: subprocess.CompletedProcess[str]) -> str:
 
 def steps(python: str, where: Path) -> list[tuple[str, list[str]]]:
     """The steps of a fresh install, in the order they must run."""
+    interpreter = str(where / ("Scripts/python.exe" if os.name == "nt" else "bin/python"))
     return [
         ("venv", [python, "-m", "venv", str(where)]),
-        ("install", [str(where / "bin" / "pip"), "install", "--quiet", "--editable", EXTRAS]),
-        ("suite", [str(where / "bin" / "python"), "-m", "pytest", "-q"]),
+        ("install", [interpreter, "-m", "pip", "install", "--quiet", "--editable", EXTRAS]),
+        ("suite", [interpreter, "-m", "pytest", "-q"]),
     ]
 
 

@@ -10,6 +10,7 @@ step that fails.
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -57,6 +58,10 @@ def test_the_gate_builds_an_environment_installs_and_runs_the_suite(tmp_path: Pa
     """Three steps, in the order that proves the package, not the development machine."""
     recorder = Recorder()
     assert _load().problems(tmp_path, tmp_path / "venv", recorder) == []
+    executable = "Scripts/python.exe" if os.name == "nt" else "bin/python"
+    python = str(tmp_path / "venv" / executable)
+    assert recorder.commands[1][:4] == [python, "-m", "pip", "install"]
+    assert recorder.commands[2][0] == python
     names = [" ".join(command) for command in recorder.commands]
     assert "-m venv" in names[0]
     assert "--editable .[dev]" in names[1]
