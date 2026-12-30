@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,8 @@ def test_a_backup_is_written_private_and_verified(
     target = tmp_path / "backups" / "shop.db"
     report = backups.backup(target, actor="ops")
     assert target.exists()
-    assert target.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert target.stat().st_mode & 0o777 == 0o600
     assert report.ok
     assert report.integrity_ok
     assert report.audit_ok

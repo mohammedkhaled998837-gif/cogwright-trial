@@ -1,0 +1,79 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify tag matches version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Compare tag with package version
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          pkg="$(uv run --no-project python -c 'import tomllib,sys;print(tomllib.load(open("pyproject.toml","rb"))["project"]["name"])')"
+          version="$(uv run --no-project python - <<'PY'
+          import re, pathlib
+          text = pathlib.Path("src/cogwright/__init__.py").read_text()
+          print(re.search(r'__version__ = "([^"]+)"', text).group(1))
+          PY
+          )"
+          echo "package ${pkg} version ${version} tag ${tag}"
+          test "${tag}" = "${version}"
+      - name: Full gate
+        run: |
+          uv sync --locked --extra dev
+          uv run ruff check .
+          uv run ruff format --check .
+          uv run mypy
+          uv run pytest --cov --cov-fail-under=97
+          uv run ruff check --select S src
+      - name: Build distributions
+        run: uv build
+      - name: Smoke-test the wheel
+        run: |
+          uv venv /tmp/smoke
+          uv pip install --python /tmp/smoke/bin/python dist/*.whl
+          /tmp/smoke/bin/cogwright --version
+
+  container:
+    name: Build and smoke-test container
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build image
+        run: docker build -t cogwright:release .
+      - name: Smoke test image
+        run: docker run --rm cogwright:release --version
+
+  publish:
+    name: Publish to PyPI
+    needs: [verify, container]
+    runs-on: ubuntu-24.04
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Build
+        run: uv build
+      - name: Publish
+        run: uv publish --trusted-publishing always

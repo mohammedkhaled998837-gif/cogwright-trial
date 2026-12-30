@@ -96,7 +96,7 @@ jobs:
           uv run cogwright --db /tmp/ci.db doctor --json > /dev/null
           # The counter has to carry the run, not just the HELP line that names it.
           curl -fsS http://127.0.0.1:8080/metrics \
-            | grep -E '^cogwright_commands_total\{command="doctor"\} [1-9]'
+            | grep -E '^cogwright_commands_total\{command="doctor",status="0"\} [1-9]'
 
       - name: An unknown path is a 404
         run: test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/nope)" = "404"

@@ -28,6 +28,14 @@ def _load() -> ModuleType:
     return module
 
 
+@pytest.fixture(autouse=True)
+def home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A home of its own, so a test release never leaves a bundle in a real one."""
+    folder = tmp_path_factory.mktemp("home")
+    monkeypatch.setattr(Path, "home", lambda: folder)
+    return folder
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     """A repository holding only what the release checks read."""
@@ -44,6 +52,11 @@ def repo(tmp_path: Path) -> Path:
         '{"guards": {}, "test_floor": 0}\n', encoding="utf-8"
     )
     subprocess.run([*GIT, "init", "-q", "-b", "main"], cwd=tmp_path, check=True)
+    # The script tags with plain git, and a build machine has no identity of its own.
+    subprocess.run(["git", "config", "user.name", "Release Test"], cwd=tmp_path, check=True)
+    subprocess.run(
+        ["git", "config", "user.email", "release@example.invalid"], cwd=tmp_path, check=True
+    )
     subprocess.run([*GIT, "add", "-A"], cwd=tmp_path, check=True)
     subprocess.run([*GIT, "commit", "-q", "-m", "initial"], cwd=tmp_path, check=True)
     return tmp_path
@@ -132,7 +145,7 @@ def test_the_release_writes_a_bundle_of_the_whole_history(
 def test_a_bundle_that_cannot_be_written_does_not_undo_the_tag(repo: Path) -> None:
     """The tag is the release; the bundle is a copy of it."""
     release = _load()
-    assert release.write_bundle(repo).startswith("/home/")
+    assert release.write_bundle(repo).startswith(str(Path.home()))
 
 
 def test_the_real_gates_are_the_six_that_hold_the_build() -> None:

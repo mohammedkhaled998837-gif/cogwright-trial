@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -16,7 +17,8 @@ def test_database_file_is_created_private(tmp_path: Path) -> None:
     with Database(DatabaseConfig(path=path)):
         pass
     assert path.exists()
-    assert path.stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert path.stat().st_mode & 0o777 == 0o600
 
 
 def test_foreign_keys_are_enforced(database: Database) -> None:
@@ -122,4 +124,5 @@ def test_reopening_an_existing_file_keeps_its_contents(tmp_path: Path) -> None:
         first.execute("INSERT INTO probe (note) VALUES ('kept')")
     with Database(DatabaseConfig(path=path)) as second:
         assert second.scalar("SELECT note FROM probe") == "kept"
-        assert path.stat().st_mode & 0o777 == 0o600
+        if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+            assert path.stat().st_mode & 0o777 == 0o600

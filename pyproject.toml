@@ -29,6 +29,8 @@ dependencies = [
   "structlog>=24.1,<26",
   "prometheus-client>=0.20,<1",
   "sentry-sdk>=2.20,<3",
+  # Windows ships no time zone list, and every command that reads a zone needs one.
+  "tzdata>=2024.1; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -206,7 +207,8 @@ def test_doctor_reports_a_healthy_database(
     assert report["audit"] == {"entries": 1, "ok": True, "first_broken_id": None}
     assert report["counts"]["customers"] == 1
     assert report["counts"]["condition_readings"] == 0
-    assert report["mode"] == "0o600"
+    if os.name != "nt":  # Windows keeps access in lists, not in mode bits
+        assert report["mode"] == "0o600"
 
 
 def test_doctor_text_summary_names_the_checks(
