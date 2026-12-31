@@ -17,8 +17,8 @@ from cogwright.specs.errors import NoResultError
 def _emit_margin_months(rows: list[MarginMonth], *, as_json: bool) -> None:
     """One line per month of work: the jobs, the labour, the parts and the margin on them.
 
-    Labour is printed beside the margin rather than inside it, because the shop has no
-    technician cost rate and a labour margin would be a number nobody could stand behind.
+    Labour shows the booked hours at their captured rates. Margin includes
+    billed labour and the effect of discounts, coverage and credit notes.
     """
     if as_json:
         emit_json(

@@ -6,6 +6,35 @@ All notable changes to Cogwright are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.174.0] - 2026-12-31
+
+### Added
+
+- `billing supplement` issues an extra charge on a paid or part-paid job as a bill of its own, linked
+  to the first one. It takes the amount, the corrected total, or extra hours at the rate of the day
+  they were worked.
+- `billing part --on` books a part at the price and cost of the day it was fitted when a voided bill
+  is being corrected.
+- `billing lines` shows the line ids that `billing unbook` and `billing unfit` ask for.
+
+### Changed
+
+- After a void the job can go back to work with `work-order move --to in_progress --reason`. Hours
+  and parts are corrected at the prices of their own day, and the corrected bill stands on the day it
+  is issued.
+- The newest accepted quotation is the one that is billed. The one before it is marked replaced.
+- A billed job no longer counts as open work in any report or export.
+- The job margin includes discounts, warranty cover, supplements and credit notes, each on its own
+  day.
+- `report close` shows bills issued, bills voided and credit notes on separate lines.
+- A refusal on the way to a corrected bill names the next command.
+
+### Fixed
+
+- Labour dated after today is refused.
+- The age of open work is counted in the shop's own days in every report and export.
+- The runbook test no longer leaves CSV files in the project folder.
+
 ## [0.173.0] - 2026-12-31
 
 ### Added

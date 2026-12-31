@@ -47,10 +47,14 @@ def void_command(ctx: click.Context, invoice_number: str, dry_run: bool, as_json
             if as_json:
                 emit_json(preview.to_json(), sys.stdout)
             else:
+                result = (
+                    f"the original {preview.supplement_to} stays in place"
+                    if preview.supplement_to
+                    else "the job goes back to released"
+                )
                 click.echo(
                     f"{preview.number} would be voided, clearing "
-                    f"{preview.outstanding.render()}, and the job goes back to released "
-                    f"(nothing recorded)"
+                    f"{preview.outstanding.render()}, and {result} (nothing recorded)"
                 )
             return
         invoice = billing.void(invoice_number, actor=runtime.settings.actor)

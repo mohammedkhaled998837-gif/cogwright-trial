@@ -143,6 +143,7 @@ class Invoice:
     note: str = ""
     created_at: str = ""
     updated_at: str = ""
+    supplement_to: str | None = None
 
     def __post_init__(self) -> None:
         parse_id(self.id, INVOICE_PREFIX)
@@ -226,6 +227,7 @@ class Invoice:
             "number": self.number,
             "work_order_id": self.work_order_id,
             "quotation_id": self.quotation_id,
+            **({"supplement_to": self.supplement_to} if self.supplement_to else {}),
             "state": self.state.value,
             "currency": self.currency,
             "subtotal": self.subtotal.to_json(),

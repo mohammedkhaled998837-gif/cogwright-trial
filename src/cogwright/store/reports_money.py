@@ -139,6 +139,12 @@ SELECT c.code AS customer_code,
 class MoneyQueries(WriteOffQueries):
     """Read-only aggregates over the book."""
 
+    close_charges = movement_report(
+        projection("""
+        SELECT kind, count(*) AS documents, sum(amount_minor) AS amount
+          FROM movements WHERE kind IN ('invoice','void','credit') GROUP BY kind
+    """)
+    )
     book_by_customer = movement_report(_BOOK_BY_CUSTOMER_SQL)
     revenue_by_month = movement_report(_REVENUE_BY_MONTH_SQL)
     credit_notes = movement_report(_CREDIT_NOTES_SQL)

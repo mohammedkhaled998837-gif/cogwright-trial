@@ -173,7 +173,8 @@ def test_returned_parts_and_hours_reverse_the_original_price_today(desk: Desk) -
         assert (march["labour"], march["parts"]) == ("100.00", "1000.00")
         assert (april["labour"], april["parts"]) == ("-100.00", "-100.00")
     assert desk.run("report parts --by-class --until 2026-04-01")[0]["revenue"] == "1000.00"
-    desk.run(f"{labour} --on 2026-06-15")
+    assert "future" in desk.run(f"{labour} --on 2026-06-15", status=1)["message"]
+    desk.run(f"{labour} --on 2026-04-02")
     desk.run(f"billing quote {order}")
 
 

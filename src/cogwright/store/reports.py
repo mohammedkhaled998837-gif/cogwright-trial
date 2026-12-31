@@ -21,9 +21,23 @@ from cogwright.store.reports_stock_position import StockPositionQueries
 from cogwright.store.reports_throughput import ThroughputQueries
 from cogwright.store.reports_time import TimeQueries
 from cogwright.store.reports_warranty import WarrantyQueries
-from cogwright.store.statements import (
-    statement,
+
+# The open list as it stood at the end of the requested window. A later
+# acceptance or replacement cannot reach back and remove an earlier offer.
+_OPEN_QUOTES = """
+, offers AS (
+    SELECT q.*, CASE WHEN :until IS NULL THEN state ELSE 'issued' END AS offer_state
+      FROM quotations q
+     WHERE (:since IS NULL OR issued_at >= :since)
+       AND ((:until IS NULL AND state IN ('draft','issued'))
+        OR (issued_at < :until
+            AND (accepted_at IS NULL OR accepted_at >= :until)
+            AND (declined_at IS NULL OR declined_at >= :until)
+            AND (superseded_at IS NULL OR superseded_at >= :until)
+            AND (state <> 'expired' OR updated_at >= :until)))
+       AND (:horizon IS NULL OR expires_at IS NULL OR expires_at <= :horizon)
 )
+"""
 
 _OPEN_QUOTATIONS_BY_SITE_SQL = """
 SELECT c.code AS customer_code,
@@ -32,12 +46,10 @@ SELECT c.code AS customer_code,
        count(*) AS quotations,
        sum(q.total_minor) AS value_minor,
        min(coalesce(q.expires_at, '9999-12-31')) AS soonest_expires_at
-  FROM quotations q
+  FROM offers q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN customers c ON c.id = w.customer_id
   JOIN sites s ON s.id = w.site_id
- WHERE q.state IN ('draft', 'issued')
-   AND (? IS NULL OR q.expires_at IS NULL OR q.expires_at <= ?)
  GROUP BY s.id
  ORDER BY value_minor DESC, c.code, s.code
 """
@@ -48,23 +60,19 @@ SELECT c.code AS customer_code,
        count(*) AS quotations,
        sum(q.total_minor) AS value_minor,
        min(coalesce(q.expires_at, '9999-12-31')) AS soonest_expires_at
-  FROM quotations q
+  FROM offers q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN customers c ON c.id = w.customer_id
- WHERE q.state IN ('draft', 'issued')
-   AND (? IS NULL OR q.expires_at IS NULL OR q.expires_at <= ?)
  GROUP BY c.id
  ORDER BY value_minor DESC, c.code
 """
 
 _OPEN_QUOTATIONS_SQL = """
-SELECT w.number AS work_order, q.revision, q.state, c.code AS customer_code,
+SELECT w.number AS work_order, q.revision, q.offer_state AS state, c.code AS customer_code,
        q.total_minor, q.expires_at
-  FROM quotations q
+  FROM offers q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN customers c ON c.id = w.customer_id
- WHERE q.state IN ('draft', 'issued')
-   AND (? IS NULL OR q.expires_at IS NULL OR q.expires_at <= ?)
  ORDER BY coalesce(q.expires_at, q.created_at), w.number
 """
 
@@ -96,29 +104,10 @@ class ReportQueries(
     """)
     )
 
-    open_quotations_by_site = statement(
-        _OPEN_QUOTATIONS_BY_SITE_SQL,
-        lambda horizon: (
-            horizon,
-            horizon,
-        ),
-        "Open quotations per site, with the soonest expiry on each site's list.",
+    open_quotations_by_site = movement_report(
+        projection(_OPEN_QUOTES + _OPEN_QUOTATIONS_BY_SITE_SQL)
     )
-
-    open_quotations_by_customer = statement(
-        _OPEN_QUOTATIONS_BY_CUSTOMER_SQL,
-        lambda horizon: (
-            horizon,
-            horizon,
-        ),
-        "Open quotations per account, with the soonest expiry on each account's list.",
+    open_quotations_by_customer = movement_report(
+        projection(_OPEN_QUOTES + _OPEN_QUOTATIONS_BY_CUSTOMER_SQL)
     )
-
-    open_quotations = statement(
-        _OPEN_QUOTATIONS_SQL,
-        lambda horizon: (
-            horizon,
-            horizon,
-        ),
-        "Quotations still waiting on a decision, with the value at stake.",
-    )
+    open_quotations = movement_report(projection(_OPEN_QUOTES + _OPEN_QUOTATIONS_SQL))

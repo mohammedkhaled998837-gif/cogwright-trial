@@ -15,13 +15,15 @@ to the hours and parts that produced it.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import datetime
 
+from cogwright.domain.corrections import historical_part, historical_rate, next_step, work_day
 from cogwright.domain.invoicing import InvoicingService
 from cogwright.domain.postings import posting_stamp, require_open
 from cogwright.domain.quoting import QuotingService
 from cogwright.specs.clock import Clock
 from cogwright.specs.enums import (
+    InvoiceState,
     PaymentTerms,
     QuotationState,
     RateClass,
@@ -152,21 +154,26 @@ class BillingService(InvoicingService):
                     rate_class=rate_class.value,
                     currency=order.currency,
                 ) from missing
+            day = work_day(performed_on, self.clock)
+            stamp = posting_stamp(self.database, self.clock)
+            correcting = self._correcting(order)
+            if not correcting:
+                require_open(self.database, day)
+            hourly = (
+                historical_rate(self.database, self.clock, order, day, rate_class)
+                if correcting and day < self.clock.today()
+                else rate.hourly_rate
+            )
             line = LabourLine(
                 id=new_id(LABOUR_PREFIX),
                 work_order_id=order.id,
                 technician=technician,
                 rate_class=rate_class,
                 hours=hours,
-                rate=rate.hourly_rate,
-                performed_on=performed_on,
-                recorded_at=self.stamp(),
+                rate=hourly,
+                performed_on=day.isoformat(),
+                recorded_at=stamp,
             )
-            try:
-                day = date.fromisoformat(line.performed_on)
-            except ValueError as error:
-                raise ValidationError("work day must be YYYY-MM-DD") from error
-            require_open(self.database, day)
             self._labour.add(line)
             self.record(
                 actor=actor,
@@ -174,6 +181,9 @@ class BillingService(InvoicingService):
                 entity="work_order",
                 entity_id=order.id,
                 payload={
+                    "line_id": line.id,
+                    "performed_on": line.performed_on,
+                    "correction": correcting,
                     "technician": line.technician,
                     "rate_class": rate_class.value,
                     "hours": line.hours.render(),
@@ -190,6 +200,7 @@ class BillingService(InvoicingService):
         actor: str,
         sku: str,
         quantity: int,
+        performed_on: str | None = None,
         note: str = "",
     ) -> PartLine:
         """Take a part off the shelf onto the job, capturing its price and cost."""
@@ -216,13 +227,22 @@ class BillingService(InvoicingService):
                     requested=quantity,
                     stock_on_hand=part.stock_on_hand,
                 )
+            day = self.clock.today() if performed_on is None else work_day(performed_on, self.clock)
+            price, cost = part.unit_price, part.unit_cost
+            if day < self.clock.today():
+                if not self._correcting(order):
+                    raise RuleViolationError(
+                        "Earlier part dates require a void. "
+                        f"Run cogwright billing lines {order.number}"
+                    )
+                price, cost = historical_part(self.database, self.clock, order, day, part)
             line = PartLine(
                 id=new_id(PART_LINE_PREFIX),
                 work_order_id=order.id,
                 part_id=part.id,
                 quantity=quantity,
-                unit_price=part.unit_price,
-                unit_cost=part.unit_cost,
+                unit_price=price,
+                unit_cost=cost,
                 note=note,
                 recorded_at=posting_stamp(self.database, self.clock),
             )
@@ -234,6 +254,8 @@ class BillingService(InvoicingService):
                 entity="work_order",
                 entity_id=order.id,
                 payload={
+                    "line_id": line.id,
+                    "performed_on": str(day),
                     "sku": part.sku,
                     "quantity": quantity,
                     "stock_after": part.stock_on_hand - quantity,
@@ -264,17 +286,7 @@ class BillingService(InvoicingService):
             raise ValidationError("un-fitting a part needs a reason")
         with self.database.transaction():
             order = self._require_billable(work_order_id)
-            accepted = [
-                quotation
-                for quotation in self._quotations.list_for(order.id)
-                if quotation.state is QuotationState.ACCEPTED
-            ]
-            if accepted:
-                raise RuleViolationError(
-                    "the customer has accepted the price; issue a new quotation instead",
-                    work_order_id=order.id,
-                    revision=accepted[-1].revision,
-                )
+            self._require_unaccepted(order)
             line = self._part_lines.get(line_id)
             if line.work_order_id != order.id:
                 raise RuleViolationError(
@@ -353,17 +365,7 @@ class BillingService(InvoicingService):
             raise ValidationError("un-booking hours needs a reason")
         with self.database.transaction():
             order = self._require_billable(work_order_id)
-            accepted = [
-                quotation
-                for quotation in self._quotations.list_for(order.id)
-                if quotation.state is QuotationState.ACCEPTED
-            ]
-            if accepted:
-                raise RuleViolationError(
-                    "the customer has accepted the price; issue a new quotation instead",
-                    work_order_id=order.id,
-                    revision=accepted[-1].revision,
-                )
+            self._require_unaccepted(order)
             line = self._labour.get(line_id)
             if line.work_order_id != order.id:
                 raise RuleViolationError(
@@ -431,15 +433,31 @@ class BillingService(InvoicingService):
     # -- invoicing --------------------------------------------------------
     # -- invoicing, delegated ---------------------------------------------
 
+    def _correcting(self, order: WorkOrder) -> bool:
+        last = self._invoices.for_work_order(order.id)
+        return last is not None and last.state is InvoiceState.VOID
+
+    def _require_unaccepted(self, order: WorkOrder) -> None:
+        quote = self._quotations.latest(order.id)
+        if quote and quote.state is QuotationState.ACCEPTED:
+            raise RuleViolationError(
+                f"the customer has accepted the price. Run cogwright billing quote {order.number}",
+                work_order_id=order.id,
+                revision=quote.revision,
+            )
+
     def _require_billable(self, work_order_id: str) -> WorkOrder:
         order = self._orders.get(work_order_id)
         if order.state not in BILLABLE_STATES:
             raise RuleViolationError(
-                "work is recorded from diagnosis onwards",
+                f"work is recorded from diagnosis onwards. Run {next_step(self.database, order)}",
                 work_order_id=work_order_id,
                 state=order.state.value,
                 allowed=sorted(state.value for state in BILLABLE_STATES),
             )
+        # A change after a correction quote requires another revision, even with a frozen clock.
+        if self._correcting(order):
+            self._quotations.supersede(order.id, self.stamp())
         return order
 
 

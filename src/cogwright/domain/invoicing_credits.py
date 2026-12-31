@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from cogwright.domain.corrections import adjustment_commands, reduction_commands
 from cogwright.domain.postings import posting_stamp
 from cogwright.specs.enums import InvoiceState
 from cogwright.specs.errors import MoneyError, RuleViolationError, ValidationError
@@ -26,17 +27,20 @@ if TYPE_CHECKING:  # pragma: no cover - the annotation only
 INVOICE_ENTITY = "invoice"
 
 
-def refuse_a_void(invoice: Invoice) -> None:
+def refuse_a_void(service: InvoicingService, invoice: Invoice) -> None:
     """Every reason a bill cannot be voided, in one place.
 
     The preview and the write both come through here, so a preview can never promise a void the
     write would refuse.
     """
     if invoice.state is InvoiceState.VOID:
-        raise RuleViolationError("that invoice is already void", number=invoice.number)
+        raise RuleViolationError(
+            "that invoice is already void. Run cogwright billing invoices", number=invoice.number
+        )
     if invoice.paid.minor > 0:
         raise RuleViolationError(
-            "an invoice with payments cannot be voided; credit it instead",
+            "an invoice with payments cannot be voided. For a reduction, credit it instead. "
+            f"Run {adjustment_commands(invoice)}",
             number=invoice.number,
             paid=invoice.paid.render(),
         )
@@ -45,7 +49,7 @@ def refuse_a_void(invoice: Invoice) -> None:
         # pointing at something that no longer exists, and the tax report counting tax given
         # back on a bill that was never charged.
         raise RuleViolationError(
-            "an invoice with credit notes cannot be voided; credit the rest instead",
+            f"an invoice with credit notes cannot be voided. Run {adjustment_commands(invoice)}",
             number=invoice.number,
             credited=invoice._credited.render(),
         )
@@ -54,9 +58,23 @@ def refuse_a_void(invoice: Invoice) -> None:
         # charge off the books while the write-off rows stayed, and the two would disagree about
         # what the shop gave up on.
         raise RuleViolationError(
-            "an invoice with a write-off cannot be voided",
+            "an invoice with a write-off cannot be voided. Run cogwright report write-offs",
             number=invoice.number,
             written_off=invoice._written_off.render(),
+        )
+
+    # A full refund can return the parent to "issued". Do not orphan its supplements.
+    linked = service.database.scalar(
+        """SELECT i.number FROM invoices i JOIN audit_log a
+             ON a.entity='invoice' AND a.entity_id=i.id AND a.action='invoice.issue'
+           WHERE i.work_order_id=? AND i.state<>'void'
+             AND json_extract(a.payload,'$.original_invoice_id')=? LIMIT 1""",
+        (invoice.work_order_id, invoice.id),
+    )
+    if linked:
+        raise RuleViolationError(
+            f"Supplement {linked} still refers to this invoice. "
+            f"Run {adjustment_commands(service._invoices.by_number(str(linked)))}"
         )
 
 
@@ -65,7 +83,7 @@ def void(service: InvoicingService, invoice_number: str, *, actor: str) -> Invoi
     actor = service.require_actor(actor)
     with service.database.transaction():
         invoice = service._invoices.by_number(invoice_number)
-        refuse_a_void(invoice)
+        refuse_a_void(service, invoice)
         stamp = posting_stamp(service.database, service.clock)
         updated = service._invoices.save(
             replace(invoice, state=InvoiceState.VOID, updated_at=stamp)
@@ -166,7 +184,10 @@ def preview_credit(
 def _credit_amount(invoice: Invoice, amount: Money) -> Money:
     """The amount a credit note would take off this invoice, with every refusal applied."""
     if invoice.state is InvoiceState.VOID:
-        raise RuleViolationError("a void invoice cannot be credited", number=invoice.number)
+        raise RuleViolationError(
+            "a void invoice cannot be credited. Run cogwright billing invoices",
+            number=invoice.number,
+        )
     if amount.currency != invoice.currency:
         raise MoneyError(
             "the credit must be in the invoice currency",
@@ -180,8 +201,9 @@ def _credit_amount(invoice: Invoice, amount: Money) -> Money:
         raise MoneyError("a credit note must be a positive amount")
     creditable = invoice.outstanding
     if amount.minor > creditable.minor:
+        hint = reduction_commands(invoice, amount)
         raise RuleViolationError(
-            "the credit is larger than what the customer still owes",
+            f"the credit is larger than what the customer still owes. {hint}",
             number=invoice.number,
             creditable=creditable.render(),
             credit=amount.render(),

@@ -25,9 +25,12 @@ def register(
     @click.option(
         "--to", "target_text", required=True, type=click.Choice(states), help="Target state."
     )
+    @click.option("--reason", default="", help="Required when resuming work after a void.")
     @click.option("--json", "as_json", is_flag=True, help="Emit the updated job as JSON.")
     @click.pass_context
-    def move_command(ctx: click.Context, number: str, target_text: str, as_json: bool) -> None:
+    def move_command(
+        ctx: click.Context, number: str, target_text: str, reason: str, as_json: bool
+    ) -> None:
         """Move a job to another state."""
         with runtime_from(ctx) as runtime:
             service = runtime.work_orders()
@@ -35,6 +38,7 @@ def register(
             updated = service.transition(
                 order.id,
                 actor=runtime.settings.actor,
+                reason=reason,
                 target=parse_enum(WorkOrderState, target_text, field="to"),
             )
         emit_order(updated, as_json)

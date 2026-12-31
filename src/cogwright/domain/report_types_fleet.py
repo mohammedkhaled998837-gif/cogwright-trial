@@ -65,11 +65,12 @@ class SiteMargin:
     labour: Money
     parts: Money
     parts_cost: Money
+    adjustment_minor: int = 0
 
     @property
     def margin(self) -> Money:
-        """What the site's work made on parts, before overhead."""
-        return self.parts - self.parts_cost
+        """What the site's work made on parts and billed labour, after adjustments."""
+        return self.parts - self.parts_cost + Money(self.adjustment_minor, self.parts.currency)
 
 
 @dataclass(frozen=True)
@@ -124,11 +125,12 @@ class MarginMonth:
     labour: Money
     parts: Money
     parts_cost: Money
+    adjustment_minor: int = 0
 
     @property
     def margin(self) -> Money:
-        """What the month's work made on parts, before overhead."""
-        return self.parts - self.parts_cost
+        """What the month's work made on parts and billed labour, after adjustments."""
+        return self.parts - self.parts_cost + Money(self.adjustment_minor, self.parts.currency)
 
     @property
     def worked(self) -> Money:

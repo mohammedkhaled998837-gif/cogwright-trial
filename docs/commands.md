@@ -24,6 +24,7 @@ file and the parser ever disagree.
 | `cogwright billing terms` | Re-make a bill's terms while it is open: `--days` sets how long from issue it is due, and a settled or void bill refuses. |
 | `cogwright billing receipt` | Book one payment against the oldest invoices the account owes. The same `--on` and `--reference` options apply as for `pay`. Use `--dry-run` to see the split first. |
 | `cogwright billing refund` | Pay money back against an invoice the customer already settled. |
+| `cogwright billing supplement` | Issue a supplementary bill for an extra charge on a paid or part-paid job. |
 | `cogwright billing unbook` | Take wrongly booked hours off a job. |
 | `cogwright billing unfit` | Take a part back off a job and put it on the shelf. |
 | `cogwright billing void` | Void an unpaid invoice; `--dry-run` previews what it clears. |

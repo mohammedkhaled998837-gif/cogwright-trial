@@ -15,10 +15,13 @@ from dataclasses import replace
 from datetime import datetime
 
 from cogwright.domain.base import Service
+from cogwright.domain.corrections import next_step
+from cogwright.domain.postings import posting_stamp
 from cogwright.domain.unit_rules import refuse_a_scrapped_unit
 from cogwright.specs.clock import Clock
 from cogwright.specs.enums import (
     DefectCode,
+    InvoiceState,
     Priority,
     Severity,
     UnitStatus,
@@ -33,6 +36,7 @@ from cogwright.store.customers import CustomerRepository
 from cogwright.store.database import Database
 from cogwright.store.equipment import EquipmentUnitRepository
 from cogwright.store.invoicing import InvoiceRepository
+from cogwright.store.quotations import QuotationRepository
 from cogwright.store.sites import SiteRepository
 from cogwright.store.tooling import ToolUseRepository
 from cogwright.store.workorders import (
@@ -55,7 +59,7 @@ ALLOWED_TRANSITIONS: dict[WorkOrderState, frozenset[WorkOrderState]] = {
     ),
     WorkOrderState.AWAITING_PARTS: frozenset({WorkOrderState.IN_PROGRESS}),
     WorkOrderState.INSPECTION: frozenset({WorkOrderState.IN_PROGRESS, WorkOrderState.RELEASED}),
-    WorkOrderState.RELEASED: frozenset({WorkOrderState.INVOICED}),
+    WorkOrderState.RELEASED: frozenset({WorkOrderState.INVOICED, WorkOrderState.IN_PROGRESS}),
     WorkOrderState.INVOICED: frozenset({WorkOrderState.CLOSED}),
     WorkOrderState.CLOSED: frozenset(),
     WorkOrderState.CANCELLED: frozenset(),
@@ -250,18 +254,22 @@ class WorkOrderService(Service):
         return updated
 
     # -- movement ---------------------------------------------------------
-    def transition(self, work_order_id: str, *, actor: str, target: WorkOrderState) -> WorkOrder:
+    def transition(
+        self, work_order_id: str, *, actor: str, target: WorkOrderState, reason: str = ""
+    ) -> WorkOrder:
         """Move a job to another state, applying the side effects of that move."""
         actor = self.require_actor(actor)
         with self.database.transaction():
             order = self._orders.get(work_order_id)
             if order.state is WorkOrderState.ON_HOLD:
                 raise RuleViolationError(
-                    "a job on hold is resumed, not moved", work_order_id=work_order_id
+                    f"a job on hold is resumed, not moved. Run {next_step(self.database, order)}",
+                    work_order_id=work_order_id,
                 )
             if target in DOCUMENTED_STATES:
                 raise RuleViolationError(
-                    "that state is reached by billing the job, not by moving it",
+                    "that state is reached by billing the job. "
+                    f"Run cogwright {DOCUMENTED_STATES[target]} {order.number}",
                     work_order_id=work_order_id,
                     state=target.value,
                     command=DOCUMENTED_STATES[target],
@@ -269,17 +277,31 @@ class WorkOrderService(Service):
             allowed = ALLOWED_TRANSITIONS[order.state]
             if target not in allowed:
                 raise RuleViolationError(
-                    "that state change is not allowed",
+                    f"that state change is not allowed. Run {next_step(self.database, order)}",
                     work_order_id=work_order_id,
                     from_state=order.state.value,
                     to_state=target.value,
                     allowed=sorted(state.value for state in allowed),
                 )
+            reopening = (
+                order.state is WorkOrderState.RELEASED and target is WorkOrderState.IN_PROGRESS
+            )
+            stamp = posting_stamp(self.database, self.clock) if reopening else self.stamp()
+            if reopening:
+                bill = self._invoices.for_work_order(order.id)
+                if not bill or bill.state is not InvoiceState.VOID or not reason.strip():
+                    raise RuleViolationError(
+                        "Returning to work requires a void bill and a reason. "
+                        f"Run {next_step(self.database, order)}"
+                    )
+                unit = self._units.get(order.unit_id)
+                refuse_a_scrapped_unit(status=unit.status.value, action="taken in", unit_id=unit.id)
+                self._units.save(replace(unit, status=UnitStatus.IN_SHOP, updated_at=stamp))
+                QuotationRepository(self.database).supersede(order.id, stamp)
             if target is WorkOrderState.RELEASED:
                 self._require_calibrated_instruments(order.id)
             if target is WorkOrderState.CLOSED:
                 self._require_paid_invoice(order.id)
-            stamp = self.stamp()
             updated = replace(order, state=target, updated_at=stamp)
             if target is WorkOrderState.CLOSED:
                 updated = replace(updated, closed_at=stamp)
@@ -293,7 +315,11 @@ class WorkOrderService(Service):
                 action="work_order.transition",
                 entity=ENTITY,
                 entity_id=work_order_id,
-                payload={"from": order.state.value, "to": target.value},
+                payload={
+                    "from": order.state.value,
+                    "to": target.value,
+                    **({"reason": reason.strip()} if reopening else {}),
+                },
             )
         return updated
 
@@ -303,7 +329,18 @@ class WorkOrderService(Service):
         Closing a job with a balance outstanding hides the debt behind a finished file:
         the invoice stays open, but nobody looks at a job that is closed.
         """
-        invoice = self._invoices.for_work_order(work_order_id)
+        # A supplement and the original can both have a balance.
+        open_number = self.database.scalar(
+            """SELECT number FROM invoice_balances WHERE work_order_id=?
+               AND state NOT IN ('void','draft') AND outstanding_minor>0
+               ORDER BY issued_at,number LIMIT 1""",
+            (work_order_id,),
+        )
+        invoice = (
+            self._invoices.by_number(str(open_number))
+            if open_number
+            else self._invoices.for_work_order(work_order_id)
+        )
         if invoice is None:
             raise RuleViolationError(
                 "a job is closed against a paid invoice, and this job has none",
@@ -311,7 +348,9 @@ class WorkOrderService(Service):
             )
         if not invoice.outstanding.is_zero:
             raise RuleViolationError(
-                "a job cannot be closed while its invoice is unpaid",
+                "a job cannot be closed while its invoice is unpaid. "
+                f"Run cogwright billing pay {invoice.number} "
+                f"--amount {invoice.outstanding.render()}",
                 work_order_id=work_order_id,
                 invoice=invoice.number,
                 outstanding=invoice.outstanding.render(),
@@ -324,7 +363,7 @@ class WorkOrderService(Service):
             order = self._orders.get(work_order_id)
             if order.state not in HOLDABLE:
                 raise RuleViolationError(
-                    "a job cannot be held from that state",
+                    f"a job cannot be held from that state. Run {next_step(self.database, order)}",
                     work_order_id=work_order_id,
                     state=order.state.value,
                 )

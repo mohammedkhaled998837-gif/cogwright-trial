@@ -61,7 +61,7 @@ uv run pytest
 
 ```bash
 # Who the machine belongs to, and where it is installed.
-cogwright customer create --code ACME --name "Acme Water" --currency EGP
+cogwright customer create --code ACME --name "Acme Water" --currency USD
 cogwright site create --customer ACME --code MAIN --name "Main plant" --country EG
 
 # The machine itself, and the job it came in for.
@@ -73,7 +73,7 @@ cogwright work-order open --unit SN-1 --fault "seal leaking"
 cogwright work-order finding WO-2026-00001 --code bearing_wear --severity major --description "rough"
 cogwright work-order diagnose WO-2026-00001
 cogwright condition record SN-1 --kind vibration_velocity --value 6.2 --on 2026-03-03
-cogwright catalogue rate-set --class standard --currency EGP --hourly 450.00
+cogwright catalogue rate-set --class standard --currency USD --hourly 450.00
 cogwright billing labour WO-2026-00001 --technician ahmed --class standard --hours 2.0 --on 2026-03-03
 cogwright billing quote WO-2026-00001
 ```
@@ -82,6 +82,52 @@ Every step above refuses to run out of order: a job cannot be quoted before it i
 diagnosed, and work cannot be booked before a diagnosis exists. The refusals carry the
 state the job is actually in, so the operator knows what to do next rather than what went
 wrong.
+
+## Correcting a bill
+
+For an unpaid bill, void it first. If only the invoice note was wrong, reissue the
+same accepted quote with `billing invoice`. To change the work, give a reason for
+returning the job to the shop. Copy the labour line ID from `billing lines` into
+the next command in place of `<line-id>`.
+
+```bash
+cogwright billing void INV-2026-00002
+cogwright work-order move WO-2026-00002 --to in_progress --reason "hours entered twice"
+cogwright billing lines WO-2026-00002
+cogwright billing unbook WO-2026-00002 <line-id> --reason "four hours should be three"
+cogwright billing labour WO-2026-00002 --technician ahmed --class standard --hours 3 --on 2026-11-10
+cogwright billing quote WO-2026-00002
+cogwright billing accept WO-2026-00002
+cogwright work-order move WO-2026-00002 --to inspection
+cogwright work-order move WO-2026-00002 --to released
+cogwright billing invoice WO-2026-00002
+```
+
+For parts, use `billing unfit WO-2026-00002 <line-id> --reason "wrong quantity"`
+to put stock back. Use `billing part WO-2026-00002 --sku BRG --quantity 1 --on 2026-11-10`
+to put a corrected line on the job. Omitting the part date uses today's price.
+The original work day selects the rate or part price. The correction posts today.
+The new quote keeps the original tax rate and discount unless you specify a different
+discount. Accept the latest revision before billing.
+
+For an extra charge on a paid or part-paid bill, choose **one** way to express it.
+Use `--hours` with the class and original work day for missed hours, `--amount` for
+an additional tax-inclusive amount, or `--total` for the corrected tax-inclusive
+job total. The last option subtracts all live bills less their credits. Payments
+and refunds move cash and do not change that calculation.
+
+```bash
+cogwright billing supplement INV-2026-00003 --hours 1 --class overtime --on 2026-11-12 --reason "missed hour"
+```
+
+To reduce a settled bill, refund the excess and credit it against the same bill.
+If part of the bill remains unpaid, refund only the excess over the outstanding
+balance, then credit the full reduction.
+
+```bash
+cogwright billing refund INV-2026-00001 --amount 55.00 --reason "one hour overcharged"
+cogwright billing credit INV-2026-00001 --amount 55.00 --reason "one hour overcharged"
+```
 
 ## Exit statuses
 
@@ -116,7 +162,7 @@ and the collections board at the same moment, without a second rule anywhere.
 
 `cogwright serve` answers `/health` for a container probe and `/metrics` for a Prometheus
 scrape, and `cogwright doctor` answers the same health question from a terminal. An
-an unexpected crash exits `2` with a reference the operator can quote, is written to the local crash log (`report crashes`), and is sent to Sentry when `COGWRIGHT_SENTRY_DSN` is set;
+unexpected crash exits `2` with a reference the operator can quote, is written to the local crash log (`report crashes`), and is sent to Sentry when `COGWRIGHT_SENTRY_DSN` is set;
 a rule that refused a change is an answer, not a crash, and is never reported.
 `docs/observability.md` names the consumer of each surface.
 
@@ -157,17 +203,16 @@ so a documented command that stops working fails the build.
 What works today, stated so the documentation never claims more than the code does:
 
 - every command group in the table above, end to end, against a real database
-- migrations 1 to 7, append-only, applied one transaction at a time
+- migrations 1 to 23, append-only, applied one transaction at a time
 - a hash-chained audit trail on every mutation, verified by `cogwright doctor`
 - a health and metrics surface (`cogwright serve`) that the container probe and the
   Prometheus scrape in `docker-compose.yml` read, and CI fails the build if either breaks
-- CSV export for eight entities, and an all-or-nothing import for customers, sites,
+- CSV export for workshop records and reports, and an all-or-nothing import for customers, sites,
   units, jobs, the parts price list and condition readings
 - verified backup, verify and restore, and a maintenance-due report
-- 508 tests, 97% branch coverage, strict typing and a lint gate in CI
+- automated tests, a 97% coverage floor, strict typing and a lint gate in CI
 
-Still being built: importing quotations and invoices, and the reporting set beyond the
-thirteen reports the `report` group ships today.
+Importing quotations and invoices is still being built.
 
 ## Development
 
@@ -178,9 +223,9 @@ uv run mypy
 uv run pytest --cov --cov-fail-under=97
 ```
 
-The gates are the same four CI runs on Linux, macOS and Windows against Python 3.10,
-3.11 and 3.12. The coverage floor only ratchets up; the migration history is append-only,
-so a mistake in a shipped migration gets a new migration rather than an edit.
+CI includes Linux, macOS and Windows jobs for Python 3.10, 3.11 and 3.12. The coverage
+floor only ratchets up. Migration history is append-only. A fix to a shipped migration
+goes in a new migration.
 
 `docs/architecture.md` explains the layering and the rules the database enforces as
 constraints, `docs/runbook.md` is the operator's path through a job, and

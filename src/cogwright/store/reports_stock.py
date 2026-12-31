@@ -43,8 +43,7 @@ class StockQueries:
                       FROM work_order_parts p
                      GROUP BY p.work_order_id
               ) parts ON parts.work_order_id = w.id
-             WHERE w.state IN ('diagnosed', 'quoted', 'approved', 'in_progress',
-                               'awaiting_parts', 'inspection', 'on_hold', 'released')
+             WHERE open_work(w.state) AND w.state NOT IN ('draft','intake')
             """
         )
 
@@ -101,8 +100,7 @@ class StockQueries:
                       FROM work_order_parts p
                      GROUP BY p.work_order_id
               ) parts ON parts.work_order_id = w.id
-             WHERE w.state IN ('diagnosed', 'quoted', 'approved', 'in_progress',
-                               'awaiting_parts', 'inspection', 'on_hold', 'released')
+             WHERE open_work(w.state) AND w.state NOT IN ('draft','intake')
              GROUP BY w.state
              ORDER BY (coalesce(sum(labour.minor), 0) + coalesce(sum(parts.minor), 0)) DESC
             """
@@ -160,8 +158,7 @@ class StockQueries:
                       FROM work_order_parts p
                      GROUP BY p.work_order_id
               ) parts ON parts.work_order_id = w.id
-             WHERE w.state IN ('diagnosed', 'quoted', 'approved', 'in_progress',
-                               'awaiting_parts', 'inspection', 'on_hold', 'released')
+             WHERE open_work(w.state) AND w.state NOT IN ('draft','intake')
              GROUP BY s.id
              ORDER BY (coalesce(sum(labour.minor), 0) + coalesce(sum(parts.minor), 0)) DESC
             """
@@ -180,8 +177,7 @@ class StockQueries:
                    sum((l.hours_hundredths * l.rate_minor + 50) / 100) AS labour_minor
               FROM work_orders w
               JOIN work_order_labour l ON l.work_order_id = w.id
-             WHERE w.state IN ('diagnosed', 'quoted', 'approved', 'in_progress',
-                               'awaiting_parts', 'inspection', 'on_hold', 'released')
+             WHERE open_work(w.state) AND w.state NOT IN ('draft','intake')
              GROUP BY l.technician
              ORDER BY labour_minor DESC, l.technician
             """

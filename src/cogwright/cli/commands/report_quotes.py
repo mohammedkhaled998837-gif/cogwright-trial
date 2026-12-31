@@ -112,7 +112,7 @@ def quotes_command(
     with runtime_from(ctx) as runtime:
         service = runtime.reports()
         if by_site:
-            places = service.open_quotations_by_site(days=days)
+            places = service.open_quotations_by_site(days=days, since=since, until=until)
             if min_amount is not None:
                 floor = Money.parse(min_amount, runtime.settings.currency).minor
                 places = [row for row in places if row.value.minor >= floor]
@@ -134,7 +134,7 @@ def quotes_command(
             )
             return
         if by_customer:
-            accounts = service.open_quotations_by_customer(days=days)
+            accounts = service.open_quotations_by_customer(days=days, since=since, until=until)
             if min_amount is not None:
                 floor = Money.parse(min_amount, runtime.settings.currency).minor
                 accounts = [row for row in accounts if row.value.minor >= floor]
@@ -142,7 +142,7 @@ def quotes_command(
                 accounts = accounts[: checked_top(top)]
             _emit_quote_customers(accounts, as_json)
             return
-        rows = service.open_quotations(days=days)
+        rows = service.open_quotations(days=days, since=since, until=until)
         if min_amount is not None:
             floor = Money.parse(min_amount, runtime.settings.currency).minor
             rows = [row for row in rows if row.total.minor >= floor]

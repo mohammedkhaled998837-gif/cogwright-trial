@@ -17,7 +17,6 @@ from cogwright.domain.report_types_work import (
     WipRow,
 )
 from cogwright.domain.reports_money_helpers import period_label
-from cogwright.specs.clock import to_iso
 from cogwright.specs.errors import ValidationError
 from cogwright.specs.money import Money
 
@@ -33,7 +32,7 @@ class WipReports:
     _money: Callable[[int | None], Money]
 
     def work_in_progress(self) -> list[WipRow]:
-        now = to_iso(self.clock.now())
+        now = self.clock.today().isoformat()
         return [
             WipRow(
                 number=str(row["number"]),
@@ -44,7 +43,7 @@ class WipReports:
                 days_open=int(row["days_open"]),
                 bucket=aging_bucket(int(row["days_open"])),
             )
-            for row in self._queries.work_in_progress(now=now)
+            for row in self._queries.work_in_progress(now=now, zone=self.clock.zone)
         ]
 
     def wip_by_site(self) -> list[SiteWip]:
@@ -53,7 +52,7 @@ class WipReports:
         The account board says whose work is stacking up; this says which address to send the
         fitter to. The bucket is the same ageing the job board uses, so the two read together.
         """
-        now = to_iso(self.clock.now())
+        now = self.clock.today().isoformat()
         return [
             SiteWip(
                 customer_code=str(row["customer_code"]),
@@ -64,7 +63,7 @@ class WipReports:
                 oldest_bucket=aging_bucket(int(row["oldest_days"] or 0)),
                 waiting_on_parts=int(row["waiting_on_parts"] or 0),
             )
-            for row in self._queries.wip_by_site(now=now)
+            for row in self._queries.wip_by_site(now=now, zone=self.clock.zone)
         ]
 
     def wip_by_customer(self) -> list[CustomerWip]:
@@ -73,7 +72,7 @@ class WipReports:
         The board answers which job; this answers whose work is stacking up, which is the
         question that decides who gets a call and who gets a fitter.
         """
-        now = to_iso(self.clock.now())
+        now = self.clock.today().isoformat()
         return [
             CustomerWip(
                 customer_code=str(row["customer_code"]),
@@ -83,7 +82,7 @@ class WipReports:
                 oldest_bucket=aging_bucket(int(row["oldest_days"] or 0)),
                 waiting_on_parts=int(row["waiting_on_parts"] or 0),
             )
-            for row in self._queries.wip_by_customer(now=now)
+            for row in self._queries.wip_by_customer(now=now, zone=self.clock.zone)
         ]
 
     def wip_by_technician(self) -> list[TechnicianWip]:
@@ -93,7 +92,7 @@ class WipReports:
         the hours are what that person has booked against the jobs still open. A technician
         missing from the list is not idle - it is a technician whose work is all billed.
         """
-        now = to_iso(self.clock.now())
+        now = self.clock.today().isoformat()
         return [
             TechnicianWip(
                 technician=str(row["technician"]),
@@ -103,7 +102,7 @@ class WipReports:
                 oldest_bucket=aging_bucket(int(row["oldest_days"] or 0)),
                 waiting_on_parts=int(row["waiting_on_parts"] or 0),
             )
-            for row in self._queries.wip_by_technician(now=now)
+            for row in self._queries.wip_by_technician(now=now, zone=self.clock.zone)
         ]
 
     def intake_by_month(

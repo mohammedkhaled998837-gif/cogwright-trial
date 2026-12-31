@@ -131,6 +131,22 @@ class QuotationRepository:
         ]
         return rows[-1] if rows else None
 
+    def supersede(
+        self,
+        work_order_id: str,
+        stamp: str,
+        *,
+        keep_accepted: bool = False,
+        keep_id: str | None = None,
+    ) -> None:
+        """Retire live revisions without losing when the customer accepted them."""
+        self._database.execute(
+            """UPDATE quotations SET state='superseded', superseded_at=?, updated_at=?
+               WHERE work_order_id=? AND state IN ('accepted','issued','draft')
+                 AND (state<>'accepted' OR NOT ?) AND id IS NOT ?""",
+            (stamp, stamp, work_order_id, keep_accepted, keep_id),
+        )
+
     def save(self, quotation: Quotation) -> Quotation:
         try:
             self._database.execute(

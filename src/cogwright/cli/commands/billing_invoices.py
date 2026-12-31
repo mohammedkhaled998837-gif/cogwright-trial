@@ -17,8 +17,9 @@ from cogwright.cli.main_support import runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.specs.calendar import report_cutoff_before
 from cogwright.specs.clock import day_of, from_iso
-from cogwright.specs.enums import InvoiceState, parse_enum
+from cogwright.specs.enums import InvoiceState, RateClass, parse_enum
 from cogwright.specs.errors import NoResultError
+from cogwright.specs.hours import Hours
 from cogwright.specs.money import Money
 from cogwright.specs.records.billing_documents import Invoice
 
@@ -31,6 +32,7 @@ def register(group: click.Group) -> None:
     for command in (
         close_month_command,
         invoice_command,
+        supplement_command,
         pay_command,
         receipt_command,
         terms_command,
@@ -91,6 +93,44 @@ def invoice_command(
             _emit_invoice_preview(preview, as_json)
             return
         invoice = billing.invoice(order.id, actor=runtime.settings.actor, note=note)
+    _emit_invoice(invoice, as_json)
+
+
+@click.command("supplement")
+@click.argument("invoice_number")
+@click.option("--amount", help="Additional charge including tax.")
+@click.option("--total", help="Corrected job total including tax, after all credits.")
+@click.option("--hours", help="Extra hours at the rate on the work day.")
+@click.option("--class", "class_text", type=click.Choice([c.value for c in RateClass]))
+@click.option("--on", "performed_on", help="Original work day for extra hours (YYYY-MM-DD).")
+@click.option("--reason", required=True, help="Why the additional charge is due.")
+@click.option("--json", "as_json", is_flag=True, help="Emit the supplementary invoice as JSON.")
+@click.pass_context
+def supplement_command(
+    ctx: click.Context,
+    invoice_number: str,
+    amount: str | None,
+    total: str | None,
+    hours: str | None,
+    class_text: str | None,
+    performed_on: str | None,
+    reason: str,
+    as_json: bool,
+) -> None:
+    """Issue a supplementary bill for an extra charge on a paid or part-paid job."""
+    with runtime_from(ctx) as runtime:
+        billing = runtime.billing()
+        currency = billing.invoice_by_number(invoice_number).currency
+        invoice = billing.supplement(
+            invoice_number,
+            actor=runtime.settings.actor,
+            reason=reason,
+            amount=Money.parse(amount, currency) if amount is not None else None,
+            total=Money.parse(total, currency) if total is not None else None,
+            hours=Hours.parse(hours) if hours is not None else None,
+            rate_class=RateClass(class_text) if class_text else None,
+            performed_on=performed_on,
+        )
     _emit_invoice(invoice, as_json)
 
 

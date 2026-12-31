@@ -155,15 +155,24 @@ def close_command(
         if by_month:
             _emit_close_months(reports, since=since, until=until, as_json=as_json)
             return
-        issued = reports.revenue_by_customer(days=None, since=since, until=until)
+        charges = reports.close_charges(since=since, until=until)
+        zero = (0, Money.zero(currency))
+        bills, issued = charges.get("invoice", zero)
+        voids, voided = charges.get("void", zero)
+        notes, credited = charges.get("credit", zero)
         cash = reports.cash_by_month(since=since, until=until)
         tax = reports.tax_by_customer(since=since, until=until)
         given_up = reports.write_offs_by_month(since=since, until=until)
         back = reports.recoveries_by_month(since=since, until=until)
         refunded = reports.refunds_by_month(since=since, until=until)
     payload: dict[str, str | int] = {
-        "bills": sum(row.invoices for row in issued),
-        "invoiced": Money(sum(row.invoiced.minor for row in issued), currency).render(),
+        "bills": bills,
+        "issued": issued.render(),
+        "voids": voids,
+        "voided": voided.render(),
+        "credits": notes,
+        "credited": credited.render(),
+        "invoiced": (issued - voided - credited).render(),
         "received": Money(sum(row.received.minor for row in cash), currency).render(),
         "refunded": Money(sum(row.refunded.minor for row in refunded), currency).render(),
         "tax_charged": Money(sum(row.charged.minor for row in tax), currency).render(),
@@ -179,7 +188,10 @@ def close_command(
     emit_table(
         ["LINE", "FIGURE"],
         [
-            ["bills issued", f"{payload['bills']}, {payload['invoiced']}"],
+            ["bills issued", f"{bills}, {issued.render()}"],
+            ["bills voided", f"{voids}, {voided.render()}"],
+            ["credit notes", f"{notes}, {credited.render()}"],
+            ["net billed", str(payload["invoiced"])],
             ["cash taken", str(payload["received"])],
             ["refunded", str(payload["refunded"])],
             ["tax charged", str(payload["tax_charged"])],

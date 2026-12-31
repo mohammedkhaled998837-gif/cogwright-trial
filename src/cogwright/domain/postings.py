@@ -44,9 +44,17 @@ def payment_date(
     end = to_iso(start_of_next_day(day, clock.zone))
     if invoice.issued_at < end:
         return invoice.issued_at, None
+    if invoice.supplement_to:
+        raise RuleViolationError(
+            f"payment predates the supplement. Run cogwright billing pay {invoice.number} "
+            "--amount <amount> --on YYYY-MM-DD"
+        )
     original = database.query_one(
         """SELECT id,issued_at FROM invoices
            WHERE quotation_id=? AND work_order_id=? AND issued_at<? AND voided_at>=?
+             AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.entity='invoice'
+                 AND a.entity_id=invoices.id AND a.action='invoice.issue'
+                 AND json_extract(a.payload,'$.original_invoice_id') IS NOT NULL)
            ORDER BY issued_at DESC,rowid DESC LIMIT 1""",
         (invoice.quotation_id, invoice.work_order_id, end, stamp),
     )

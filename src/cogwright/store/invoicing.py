@@ -19,11 +19,14 @@ from cogwright.store.integrity import as_domain_error
 from cogwright.store.invoicing_money import MoneyRows
 from cogwright.store.movements import movements, projection
 
-_INVOICE_COLUMNS = (
-    "id, number, work_order_id, quotation_id, state, currency, subtotal_minor, tax_minor, "
-    "total_minor, paid_minor, credited_minor, written_off_minor, issued_at, due_at, "
-    "note, created_at, updated_at"
-)
+# The issue event is immutable and keyed by invoice id. A supplement shares the
+# accepted quote but never inherits the original invoice's payments or due date.
+_INVOICE_ROWS = """
+    SELECT i.*, (SELECT json_extract(a.payload,'$.supplement_to') FROM audit_log a
+                  WHERE a.entity='invoice' AND a.entity_id=i.id AND a.action='invoice.issue'
+                  ORDER BY a.id LIMIT 1) AS supplement_to
+      FROM invoices i
+"""
 
 
 def invoice_from_row(row: sqlite3.Row) -> Invoice:
@@ -35,6 +38,7 @@ def invoice_from_row(row: sqlite3.Row) -> Invoice:
         number=str(row["number"]),
         work_order_id=str(row["work_order_id"]),
         quotation_id=str(row["quotation_id"]),
+        supplement_to=row["supplement_to"],
         state=InvoiceState(str(row["state"])),
         subtotal=Money(int(row["subtotal_minor"]), currency),
         tax=Money(int(row["tax_minor"]), currency),
@@ -93,10 +97,7 @@ class InvoiceRepository(MoneyRows):
     def get(self, invoice_id: str) -> Invoice:
         parse_id(invoice_id, INVOICE_PREFIX)
         row = self._database.query_one(
-            "SELECT id, number, work_order_id, quotation_id, state, currency, subtotal_minor, "
-            "tax_minor, total_minor, paid_minor, credited_minor, written_off_minor, "
-            "issued_at, due_at, note, "
-            "created_at, updated_at FROM invoices WHERE id = ?",
+            _INVOICE_ROWS + " WHERE id = ?",
             (invoice_id,),
         )
         if row is None:
@@ -105,10 +106,7 @@ class InvoiceRepository(MoneyRows):
 
     def by_number(self, number: str) -> Invoice:
         row = self._database.query_one(
-            "SELECT id, number, work_order_id, quotation_id, state, currency, subtotal_minor, "
-            "tax_minor, total_minor, paid_minor, credited_minor, written_off_minor, "
-            "issued_at, due_at, note, "
-            "created_at, updated_at FROM invoices WHERE number = ?",
+            _INVOICE_ROWS + " WHERE number = ?",
             (number.strip(),),
         )
         if row is None:
@@ -117,11 +115,9 @@ class InvoiceRepository(MoneyRows):
 
     def for_work_order(self, work_order_id: str) -> Invoice | None:
         row = self._database.query_one(
-            "SELECT id, number, work_order_id, quotation_id, state, currency, subtotal_minor, "
-            "tax_minor, total_minor, paid_minor, credited_minor, written_off_minor, "
-            "issued_at, due_at, note, "
-            "created_at, updated_at FROM invoices WHERE work_order_id = ? "
-            "ORDER BY (state = 'void'), created_at DESC, rowid DESC LIMIT 1",
+            _INVOICE_ROWS + " WHERE work_order_id = ? "
+            "ORDER BY (state = 'void'), (supplement_to IS NOT NULL), "
+            "created_at DESC, rowid DESC LIMIT 1",
             (work_order_id,),
         )
         return None if row is None else invoice_from_row(row)
@@ -142,12 +138,8 @@ class InvoiceRepository(MoneyRows):
     def all_for_customer(self, customer_id: str) -> list[Invoice]:
         """Every invoice the account was sent, void ones aside, oldest first."""
         rows = self._database.query(
-            """
-            SELECT i.id, i.number, i.work_order_id, i.quotation_id, i.state, i.currency,
-                   i.subtotal_minor, i.tax_minor, i.total_minor, i.paid_minor,
-                   i.credited_minor, i.written_off_minor, i.issued_at, i.due_at, i.note,
-                   i.created_at, i.updated_at
-              FROM invoices i
+            _INVOICE_ROWS
+            + """
               JOIN work_orders w ON w.id = i.work_order_id
              WHERE w.customer_id = ?
                AND i.state <> 'void'
@@ -165,12 +157,8 @@ class InvoiceRepository(MoneyRows):
         any other way is arguing about interest it never charged.
         """
         rows = self._database.query(
-            """
-            SELECT i.id, i.number, i.work_order_id, i.quotation_id, i.state, i.currency,
-                   i.subtotal_minor, i.tax_minor, i.total_minor, i.paid_minor,
-                   i.credited_minor, i.written_off_minor, i.issued_at, i.due_at, i.note,
-                   i.created_at, i.updated_at
-              FROM invoices i
+            _INVOICE_ROWS
+            + """
               JOIN invoice_balances b ON b.invoice_id = i.id
              WHERE b.customer_id = ?
                AND b.state IN ('issued', 'part_paid')

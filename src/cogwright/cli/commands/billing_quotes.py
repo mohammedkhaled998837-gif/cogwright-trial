@@ -40,6 +40,7 @@ def lines_command(ctx: click.Context, number: str, as_json: bool) -> None:
         order = runtime.work_orders().by_number(number)
         labour = billing.labour_lines(order.id)
         parts = billing.part_lines(order.id)
+        skus = {row.part_id: runtime.catalogue().part(row.part_id).sku for row in parts}
     if as_json:
         emit_json(
             {
@@ -51,9 +52,10 @@ def lines_command(ctx: click.Context, number: str, as_json: bool) -> None:
         return
     if labour:
         emit_table(
-            ["TECHNICIAN", "CLASS", "HOURS", "RATE", "AMOUNT", "DAY"],
+            ["LINE ID", "TECHNICIAN", "CLASS", "HOURS", "RATE", "AMOUNT", "DAY"],
             [
                 [
+                    line.id,
                     line.technician,
                     line.rate_class.value,
                     line.hours.render(),
@@ -67,10 +69,11 @@ def lines_command(ctx: click.Context, number: str, as_json: bool) -> None:
         )
     if parts:
         emit_table(
-            ["SKU", "QUANTITY", "UNIT PRICE", "AMOUNT", "NOTE"],
+            ["LINE ID", "SKU", "QUANTITY", "UNIT PRICE", "AMOUNT", "NOTE"],
             [
                 [
-                    line.part_id,
+                    line.id,
+                    skus[line.part_id],
                     str(line.quantity),
                     line.unit_price.render(),
                     line.amount.render(),

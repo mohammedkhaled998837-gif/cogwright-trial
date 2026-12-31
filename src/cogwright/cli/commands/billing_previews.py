@@ -187,6 +187,7 @@ def _emit_invoice(invoice: Invoice, as_json: bool) -> None:
         ["FIELD", "VALUE"],
         [
             ["number", invoice.number],
+            *([["supplement to", invoice.supplement_to]] if invoice.supplement_to else []),
             ["state", invoice.state.value],
             ["subtotal", f"{invoice.currency} {invoice.subtotal.render()}"],
             ["tax", f"{invoice.currency} {invoice.tax.render()}"],

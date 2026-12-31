@@ -172,12 +172,16 @@ class JobMarginRow:
     labour: Money
     parts: Money
     parts_cost: Money
+    adjustment_minor: int = 0
 
     @property
     def margin(self) -> Money:
-        """What the job made before overhead: labour plus parts, less what the parts cost."""
+        """Work less parts cost, adjusted for the billed terms and credit notes."""
         return Money(
-            minor=self.labour.minor + self.parts.minor - self.parts_cost.minor,
+            minor=self.labour.minor
+            + self.parts.minor
+            - self.parts_cost.minor
+            + self.adjustment_minor,
             currency=self.labour.currency,
         )
 
@@ -236,12 +240,16 @@ class CustomerMargin:
     labour: Money
     parts: Money
     parts_cost: Money
+    adjustment_minor: int = 0
 
     @property
     def margin(self) -> Money:
         """What the account's work made before overhead."""
         return Money(
-            minor=self.labour.minor + self.parts.minor - self.parts_cost.minor,
+            minor=self.labour.minor
+            + self.parts.minor
+            - self.parts_cost.minor
+            + self.adjustment_minor,
             currency=self.labour.currency,
         )
 

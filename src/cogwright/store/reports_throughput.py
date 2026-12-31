@@ -10,13 +10,11 @@ from cogwright.store.statements import statement, statement_one, windowed
 _WORK_IN_PROGRESS_SQL = """
 SELECT w.number, w.state, w.priority, w.opened_at, w.customer_id, w.unit_id,
        c.code AS customer_code, u.serial_number,
-       CAST(julianday(?) - julianday(w.opened_at) AS INTEGER) AS days_open
+       CAST(julianday(?) - julianday(shop_day(w.opened_at,?)) AS INTEGER) AS days_open
   FROM work_orders w
   JOIN customers c ON c.id = w.customer_id
   JOIN equipment_units u ON u.id = w.unit_id
- WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                   'in_progress', 'awaiting_parts', 'inspection', 'released',
-                   'invoiced', 'on_hold')
+ WHERE open_work(w.state)
  ORDER BY w.opened_at
 """
 
@@ -25,14 +23,12 @@ SELECT c.code AS customer_code,
        s.code AS site_code,
        s.name AS site_name,
        count(*) AS jobs,
-       max(CAST(julianday(?) - julianday(w.opened_at) AS INTEGER)) AS oldest_days,
+       max(CAST(julianday(?) - julianday(shop_day(w.opened_at,?)) AS INTEGER)) AS oldest_days,
        sum(CASE WHEN w.state = 'awaiting_parts' THEN 1 ELSE 0 END) AS waiting_on_parts
   FROM work_orders w
   JOIN customers c ON c.id = w.customer_id
   JOIN sites s ON s.id = w.site_id
- WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                   'in_progress', 'awaiting_parts', 'inspection', 'released',
-                   'invoiced', 'on_hold')
+ WHERE open_work(w.state)
  GROUP BY s.id
  ORDER BY oldest_days DESC, jobs DESC, c.code, s.code
 """
@@ -41,13 +37,11 @@ _WIP_BY_TECHNICIAN_SQL = """
 SELECT l.technician AS technician,
        count(DISTINCT w.id) AS jobs,
        sum(l.hours_hundredths) AS hours_hundredths,
-       max(CAST(julianday(?) - julianday(w.opened_at) AS INTEGER)) AS oldest_days,
+       max(CAST(julianday(?) - julianday(shop_day(w.opened_at,?)) AS INTEGER)) AS oldest_days,
        count(DISTINCT CASE WHEN w.state = 'awaiting_parts' THEN w.id END) AS waiting_on_parts
   FROM work_orders w
   JOIN work_order_labour l ON l.work_order_id = w.id
- WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                   'in_progress', 'awaiting_parts', 'inspection', 'released',
-                   'invoiced', 'on_hold')
+ WHERE open_work(w.state)
  GROUP BY l.technician
  ORDER BY oldest_days DESC, jobs DESC, l.technician
 """
@@ -55,13 +49,11 @@ _WIP_BY_CUSTOMER_SQL = """
 SELECT c.code AS customer_code,
        c.name AS customer_name,
        count(*) AS jobs,
-       max(CAST(julianday(?) - julianday(w.opened_at) AS INTEGER)) AS oldest_days,
+       max(CAST(julianday(?) - julianday(shop_day(w.opened_at,?)) AS INTEGER)) AS oldest_days,
        sum(CASE WHEN w.state = 'awaiting_parts' THEN 1 ELSE 0 END) AS waiting_on_parts
   FROM work_orders w
   JOIN customers c ON c.id = w.customer_id
- WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                   'in_progress', 'awaiting_parts', 'inspection', 'released',
-                   'invoiced', 'on_hold')
+ WHERE open_work(w.state)
  GROUP BY c.id
  ORDER BY oldest_days DESC, jobs DESC, c.code
 """
@@ -150,25 +142,25 @@ class ThroughputQueries:
 
     work_in_progress = statement(
         _WORK_IN_PROGRESS_SQL,
-        lambda now: (now,),
+        lambda now, zone="UTC": (now, zone),
         "Open jobs with the day they opened, oldest first.",
     )
 
     wip_by_site = statement(
         _WIP_BY_SITE_SQL,
-        lambda now: (now,),
+        lambda now, zone="UTC": (now, zone),
         "Open jobs added up per site, the site waiting longest first.",
     )
 
     wip_by_customer = statement(
         _WIP_BY_CUSTOMER_SQL,
-        lambda now: (now,),
+        lambda now, zone="UTC": (now, zone),
         "Open jobs added up per account, with the oldest one's age and the parts waiting.",
     )
 
     wip_by_technician = statement(
         _WIP_BY_TECHNICIAN_SQL,
-        lambda now: (now,),
+        lambda now, zone="UTC": (now, zone),
         "Open jobs per technician, with the hours they have put into them.",
     )
 

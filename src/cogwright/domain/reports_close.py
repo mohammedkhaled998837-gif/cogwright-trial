@@ -45,6 +45,16 @@ class CloseReports(PeriodReports, BookReads):
 
     _money: Callable[[int | None], Money]
 
+    def close_charges(
+        self, *, since: str | None = None, until: str | None = None
+    ) -> dict[str, tuple[int, Money]]:
+        """Gross document counts and values, including same-day cancellations."""
+        start, end = self._window(since, until)
+        return {
+            row["kind"]: (row["documents"], self._money(row["amount"]))
+            for row in self._queries.close_charges(since=start, until=end)
+        }
+
     def book_by_site(
         self,
         *,

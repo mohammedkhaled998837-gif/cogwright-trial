@@ -1,2 +1,0 @@
-number,state,customer_code,work_order,subtotal,tax,total,paid,credited,written_off,outstanding,issued_at,due_at
-INV-2026-00001,part_paid,ACME,WO-2026-00001,109.50,0.00,109.50,100.00,0.00,0.00,9.50,2026-12-30T02:24:08.004Z,2027-01-29T02:24:08.004Z

@@ -140,8 +140,8 @@ class ValueReports:
     ) -> list[SiteMargin]:
         """The margin per site, the biggest parts earner first.
 
-        Labour is kept out of the margin, exactly as it is on the job and month views, because
-        the shop holds no technician cost rate to subtract.
+        The site and month boards include labour when billed. Unbilled hours are
+        shown separately alongside the parts margin.
         """
         if days < 1:
             raise ValidationError("the window must be at least one day", days=days)
@@ -155,6 +155,7 @@ class ValueReports:
                 labour=self._money(row["labour_minor"]),
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
+                adjustment_minor=int(row["adjustment_minor"]),
             )
             for row in self._queries.job_margin_by_site(since=start, until=end)
         ]
@@ -171,6 +172,7 @@ class ValueReports:
                 labour=self._money(row["labour_minor"]),
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
+                adjustment_minor=int(row["adjustment_minor"]),
             )
             for row in self._queries.job_margin_by_month(since=start, until=end)
         ]
@@ -203,6 +205,7 @@ class ValueReports:
                 labour=self._money(sum(row.labour.minor for row in rows)),
                 parts=self._money(sum(row.parts.minor for row in rows)),
                 parts_cost=self._money(sum(row.parts_cost.minor for row in rows)),
+                adjustment_minor=sum(row.adjustment_minor for row in rows),
             )
             for period, rows in sorted(grouped.items(), reverse=True)
         ]
@@ -224,6 +227,7 @@ class ValueReports:
                 labour=self._money(row["labour_minor"]),
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
+                adjustment_minor=int(row["adjustment_minor"]),
             )
             for row in self._queries.job_margin_by_customer(since=start, until=end)
         ]
@@ -293,10 +297,8 @@ class ValueReports:
         """Jobs opened or worked on in the window, including reversals posted during it.
 
         A job with nothing booked against it is listed with zeros rather than hidden: it
-        is a job that has earned nothing yet, which is worth seeing. The money is what was
-        booked to the job, not what was invoiced - `revenue_by_customer` answers the second
-        question, and confusing the two is how a shop thinks it has earned money it has not
-        billed.
+        is a job that has earned nothing yet. The margin uses the booked lines
+        and the dated adjustments from bills, cancellations and credit notes.
         """
         start, end = self._value_window(since, until, days)
         rows = self._queries.job_margin(since=start, until=end)
@@ -308,6 +310,7 @@ class ValueReports:
                 labour=self._money(row["labour_minor"]),
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
+                adjustment_minor=int(row["adjustment_minor"]),
             )
             for row in rows
         ]

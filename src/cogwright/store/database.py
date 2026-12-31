@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from cogwright.specs.clock import day_of, from_iso
 from cogwright.specs.errors import StorageError
 
 SCHEMA_VERSION_PRAGMA = "user_version"
@@ -75,6 +76,19 @@ class Database:
                 reason=str(failure),
             ) from failure
         connection.row_factory = sqlite3.Row
+        # A released job still needs a bill. Collecting the debt is separate from open work.
+        connection.create_function(
+            "open_work",
+            1,
+            lambda state: state is not None and state not in ("invoiced", "closed", "cancelled"),
+            deterministic=True,
+        )
+        connection.create_function(
+            "shop_day",
+            2,
+            lambda stamp, tz: day_of(from_iso(stamp), tz).isoformat() if stamp else None,
+            deterministic=True,
+        )
         connection.execute("PRAGMA foreign_keys = ON")
         connection.execute("PRAGMA journal_mode = WAL")
         connection.execute("PRAGMA synchronous = FULL")

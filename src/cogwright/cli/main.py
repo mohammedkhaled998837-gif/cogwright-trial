@@ -134,6 +134,38 @@ def invoke(argv: list[str] | None = None) -> int:
     return status
 
 
+_ADJUSTMENT_ARGS = '<invoice> --amount <amount> --reason "correction"'
+_CORRECTION_ARGS = {
+    "billing.labour": "<job> --technician <name> --class <class> --hours <hours> --on YYYY-MM-DD",
+    "billing.part": "<job> --sku <sku> --quantity <quantity> --on YYYY-MM-DD",
+    "billing.unbook": '<job> <line-id> --reason "correction"',
+    "billing.unfit": '<job> <line-id> --reason "correction"',
+    "billing.quote": "<job>",
+    "billing.accept": "<job>",
+    "billing.invoice": "<job>",
+    "billing.void": "<invoice>",
+    "billing.supplement": _ADJUSTMENT_ARGS,
+    "billing.credit": _ADJUSTMENT_ARGS,
+    "billing.refund": _ADJUSTMENT_ARGS,
+    "billing.pay": "<invoice> --amount <amount> --on YYYY-MM-DD",
+    "work-order.move": '<job> --to <state> --reason "correction"',
+}
+
+
+def _correction_hint(argv: list[str] | None, message: str) -> str:
+    """Give the complete syntax when parsing or validation failed before a domain hint."""
+    command = command_label(argv)
+    if "cogwright " in message or command not in _CORRECTION_ARGS:
+        return message
+    prefix = ""
+    if command in {"billing.unbook", "billing.unfit"}:
+        prefix = "cogwright billing lines <job> then "
+    elif command in {"billing.pay", "billing.refund", "billing.credit", "billing.void"}:
+        prefix = "cogwright billing invoices then "
+    syntax = f"cogwright {command.replace('.', ' ')} {_CORRECTION_ARGS[command]}"
+    return f"{message.rstrip('.')}. Run {prefix}{syntax}"
+
+
 def _invoke(argv: list[str] | None = None) -> int:
     logger = get_logger("cogwright.cli")
     try:
@@ -142,13 +174,15 @@ def _invoke(argv: list[str] | None = None) -> int:
         # The JSON document below is the machine-readable failure; the log line is
         # a debug breadcrumb so stderr stays parseable at the default level.
         logger.debug("command failed", code=failure.code, message=failure.message)
-        emit_json(failure.to_payload(), sys.stderr)
+        payload = failure.to_payload()
+        payload["message"] = _correction_hint(argv, failure.message)
+        emit_json(payload, sys.stderr)
         return int(failure.exit_status)
     except click.ClickException as usage:
         emit_json(
             {
                 "error": "usage_error",
-                "message": usage.format_message(),
+                "message": _correction_hint(argv, usage.format_message()),
                 "exit_status": int(ExitStatus.UNUSABLE),
             },
             sys.stderr,

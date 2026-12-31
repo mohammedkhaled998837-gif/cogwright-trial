@@ -30,13 +30,16 @@ class QuoteReports:
     _money: Callable[[int | None], Money]
     _window: Callable[..., tuple[Any, Any]]
 
-    def open_quotations(self, *, days: int | None = None) -> list[QuotationRow]:
+    def open_quotations(
+        self, *, days: int | None = None, since: str | None = None, until: str | None = None
+    ) -> list[QuotationRow]:
         """Quotations awaiting a decision, soonest expiry first.
 
         Without a window every open quotation is listed; with one, only those that lapse
         inside it. A quotation with no expiry date is open but never urgent, so a window
         does not hide it.
         """
+        self._window(since, until)
         if days is not None and days < 0:
             raise ValidationError("days must not be negative", days=days)
         # The horizon is the end of the last shop day in the window, not a number of hours from
@@ -49,7 +52,7 @@ class QuoteReports:
                 start_of_day(self.clock.today() + timedelta(days=days + 1), self.clock.zone)
             )
         )
-        rows = self._queries.open_quotations(horizon=horizon)
+        rows = self._queries.open_quotations(horizon=horizon, since=since, until=until)
         return [
             QuotationRow(
                 work_order=str(row["work_order"]),
@@ -116,12 +119,15 @@ class QuoteReports:
             for period, rows in sorted(grouped.items(), reverse=True)
         ]
 
-    def open_quotations_by_site(self, *, days: int | None = None) -> list[SiteQuotes]:
+    def open_quotations_by_site(
+        self, *, days: int | None = None, since: str | None = None, until: str | None = None
+    ) -> list[SiteQuotes]:
         """The open quotations added up per site, the biggest decision first.
 
         The account view says who to ring; this says which address the decision is about, and
         carries the soonest expiry on that site's list so the call can name a date.
         """
+        self._window(since, until)
         if days is not None and days < 0:
             raise ValidationError("days must not be negative", days=days)
         horizon = None if days is None else to_iso(self.clock.now() + timedelta(days=days))
@@ -134,16 +140,21 @@ class QuoteReports:
                 value=self._money(row["value_minor"]),
                 soonest_expires_at=str(row["soonest_expires_at"]),
             )
-            for row in self._queries.open_quotations_by_site(horizon=horizon)
+            for row in self._queries.open_quotations_by_site(
+                horizon=horizon, since=since, until=until
+            )
         ]
 
-    def open_quotations_by_customer(self, *, days: int | None = None) -> list[CustomerQuotes]:
+    def open_quotations_by_customer(
+        self, *, days: int | None = None, since: str | None = None, until: str | None = None
+    ) -> list[CustomerQuotes]:
         """The open quotations added up per account, the biggest decision first.
 
         A shop chasing a decision rings accounts. The expiry carried is the soonest on that
         account's list, and an account whose quotes carry no expiry at all reads as the last
         day of the calendar rather than being hidden: open is open.
         """
+        self._window(since, until)
         if days is not None and days < 0:
             raise ValidationError("days must not be negative", days=days)
         horizon = None if days is None else to_iso(self.clock.now() + timedelta(days=days))
@@ -157,7 +168,9 @@ class QuoteReports:
                 if str(row["soonest_expires_at"]).startswith("9999")
                 else str(row["soonest_expires_at"]),
             )
-            for row in self._queries.open_quotations_by_customer(horizon=horizon)
+            for row in self._queries.open_quotations_by_customer(
+                horizon=horizon, since=since, until=until
+            )
         ]
 
     def overdue_invoices(self, *, as_of: datetime | None = None) -> list[OverdueRow]:

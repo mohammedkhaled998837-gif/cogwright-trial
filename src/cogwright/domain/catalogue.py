@@ -84,7 +84,11 @@ class CatalogueService(Service):
                 action="part.register",
                 entity=ENTITY,
                 entity_id=part.id,
-                payload={"sku": part.sku, "price": part.unit_price.render()},
+                payload={
+                    "sku": part.sku,
+                    "price": part.unit_price.render(),
+                    "unit_cost": part.unit_cost.render(),
+                },
             )
         return part
 

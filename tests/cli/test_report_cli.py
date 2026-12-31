@@ -406,9 +406,9 @@ def test_reports_after_a_full_job(cli_env: Path, capsys: pytest.CaptureFixture[s
     assert invoke(["report", "revenue"]) == 0
     assert "ACME" in capsys.readouterr().out
 
-    # An invoiced job is still open until it is closed, so it is still in progress.
-    assert invoke(["report", "wip", "--json"]) == 0
-    assert _json(capsys)[0]["state"] == "invoiced"
+    # Collection is still open, but the work is finished.
+    assert invoke(["report", "wip", "--json"]) == 1
+    assert _error(capsys)["error"] == "no_result"
     # The money has to be in before the job can be closed; a job closed with a
     # balance would hide the debt behind a finished file.
     assert invoke(["work-order", "move", number, "--to", "closed"]) == 1
@@ -1374,7 +1374,6 @@ def test_the_wip_report_can_be_narrowed_to_the_jobs_that_matter(
 ) -> None:
     """A floor on the days open, and a priority, so the morning list stays short."""
     order = _released_job(capsys)
-    invoke(["billing", "invoice", order])
     capsys.readouterr()
 
     assert invoke(["report", "wip", "--json"]) == 0
@@ -2582,8 +2581,7 @@ def test_the_open_jobs_can_be_read_per_account(
     cli_env: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """Whose work is stacking up, through the parser."""
-    order = _released_job(capsys)
-    invoke(["billing", "invoice", order])
+    _released_job(capsys)
     capsys.readouterr()
 
     assert invoke(["report", "wip", "--by-customer", "--json"]) == 0
@@ -2741,7 +2739,7 @@ def test_the_morning_screen_puts_the_five_figures_on_one_screen(
     screen = _json(capsys)
     assert screen["owed"] == "125.38"
     assert screen["overdue_bills"] == 0
-    assert screen["open_jobs"] >= 1
+    assert screen["open_jobs"] == 0
     assert screen["parts_below_reorder"] == 0
     assert screen["quotes_waiting"] == 0
 
@@ -2939,6 +2937,12 @@ def test_the_book_and_job_boards_can_be_capped(
 ) -> None:
     """The account that cost the shop most, and the one waiting longest, capped."""
     order = _released_job(capsys)
+    capsys.readouterr()
+    assert invoke(["report", "wip", "--by-customer", "--top", "1", "--json"]) == 0
+    assert [row["customer"] for row in _json(capsys)] == ["ACME"]
+    assert invoke(["report", "wip", "--by-customer", "--top", "0", "--json"]) == 2
+    assert _error(capsys)["message"] == "--top must be at least 1"
+
     invoke(["billing", "invoice", order])
     invoke(["billing", "write-off", "INV-2026-00001", "--amount", "5.00", "--reason", "token"])
     capsys.readouterr()
@@ -2946,11 +2950,6 @@ def test_the_book_and_job_boards_can_be_capped(
     assert invoke(["report", "book", "--by-customer", "--top", "1", "--json"]) == 0
     assert [row["customer"] for row in _json(capsys)] == ["ACME"]
     assert invoke(["report", "book", "--by-customer", "--top", "0", "--json"]) == 2
-    assert _error(capsys)["message"] == "--top must be at least 1"
-
-    assert invoke(["report", "wip", "--by-customer", "--top", "1", "--json"]) == 0
-    assert [row["customer"] for row in _json(capsys)] == ["ACME"]
-    assert invoke(["report", "wip", "--by-customer", "--top", "0", "--json"]) == 2
     assert _error(capsys)["message"] == "--top must be at least 1"
 
 
@@ -3942,6 +3941,10 @@ def test_the_site_boards_take_a_floor_and_a_cap_on_the_rest(
     import sqlite3
 
     order = _released_job(capsys)
+    capsys.readouterr()
+    assert invoke(["report", "wip", "--by-site", "--min-days", "0", "--json"]) == 0
+    assert [row["site"] for row in _json(capsys)] == ["MAIN"]
+
     invoke(["billing", "invoice", order])
     capsys.readouterr()
     connection = sqlite3.connect(str(cli_env))
@@ -3954,9 +3957,6 @@ def test_the_site_boards_take_a_floor_and_a_cap_on_the_rest(
 
     assert invoke(["report", "overdue", "--by-site", "--min-amount", "999.00"]) == 1
     assert _error(capsys)["message"] == "nothing is overdue"
-
-    assert invoke(["report", "wip", "--by-site", "--min-days", "0", "--json"]) == 0
-    assert [row["site"] for row in _json(capsys)] == ["MAIN"]
 
     assert invoke(["report", "turnaround", "--by-site", "--top", "1", "--json"]) == 0
     assert [row["site"] for row in _json(capsys)] == ["MAIN"]

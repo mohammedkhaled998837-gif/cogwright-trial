@@ -11,6 +11,8 @@ from dataclasses import replace
 from datetime import timedelta
 
 from cogwright.domain.base import Service
+from cogwright.domain.corrections import next_step
+from cogwright.domain.postings import posting_stamp
 from cogwright.domain.pricing import price_work
 from cogwright.specs.clock import Clock, day_of, from_iso, to_iso
 from cogwright.specs.enums import QuotationState, WorkOrderState
@@ -22,6 +24,7 @@ from cogwright.store.audit import AuditTrail
 from cogwright.store.billing import LabourLineRepository, PartLineRepository, QuotationRepository
 from cogwright.store.customers import CustomerRepository
 from cogwright.store.database import Database
+from cogwright.store.invoicing import InvoiceRepository
 from cogwright.store.workorders import SequenceRepository, WorkOrderRepository
 
 QUOTATION_ENTITY = "quotation"
@@ -83,7 +86,8 @@ class QuotingService(Service):
             order = self._orders.get(work_order_id)
             if order.state not in QUOTABLE_STATES:
                 raise RuleViolationError(
-                    "a quotation is issued after diagnosis and before the bill",
+                    "a quotation is issued after diagnosis and before the bill. "
+                    f"Run {next_step(self.database, order)}",
                     work_order_id=work_order_id,
                     state=order.state.value,
                 )
@@ -91,30 +95,33 @@ class QuotingService(Service):
             parts = self._part_lines.list_for(work_order_id)
             if not labour and not parts:
                 raise RuleViolationError(
-                    "nothing has been booked to quote yet", work_order_id=work_order_id
+                    "nothing has been booked to quote yet. "
+                    f"Run cogwright billing labour {order.number} --technician <name> "
+                    "--class <class> --hours <hours> --on YYYY-MM-DD",
+                    work_order_id=work_order_id,
                 )
-            zero = Money.zero(order.currency)
+            original = InvoiceRepository(self.database).for_work_order(order.id)
+            terms = self._quotations.get(original.quotation_id) if original else None
+            tax_rate = (
+                terms.tax_rate_basis_points if terms else self._tax_rate_for(order.customer_id)
+            )
+            if discount is None:
+                discount = terms.discount if terms else Money.zero(order.currency)
             priced = price_work(
                 currency=order.currency,
                 labour_lines=labour,
                 part_lines=parts,
-                discount=zero if discount is None else discount,
-                tax_rate_basis_points=self._tax_rate_for(order.customer_id),
+                discount=discount,
+                tax_rate_basis_points=tax_rate,
                 warranty_outcome=order.warranty_outcome,
             )
-            stamp = self.stamp()
+            stamp = posting_stamp(self.database, self.clock)
             previous = self._quotations.open_for(work_order_id)
-            if previous is not None:
-                closed_state = (
-                    QuotationState.EXPIRED
-                    if self._is_expired(previous)
-                    else QuotationState.SUPERSEDED
+            if previous is not None and self._is_expired(previous):
+                self._quotations.save(
+                    replace(previous, state=QuotationState.EXPIRED, updated_at=stamp)
                 )
-                self._quotations.save(replace(previous, state=closed_state, updated_at=stamp))
-                if closed_state is QuotationState.SUPERSEDED:
-                    self.database.execute(
-                        "UPDATE quotations SET superseded_at=? WHERE id=?", (stamp, previous.id)
-                    )
+            self._quotations.supersede(order.id, stamp, keep_accepted=True)
             revision = len(self._quotations.list_for(work_order_id)) + 1
             quotation = Quotation(
                 id=new_id(QUOTATION_PREFIX),
@@ -128,7 +135,7 @@ class QuotingService(Service):
                 tax=priced.tax,
                 total=priced.total,
                 covered=priced.covered,
-                tax_rate_basis_points=self._tax_rate_for(order.customer_id),
+                tax_rate_basis_points=tax_rate,
                 note=note,
                 issued_at=stamp,
                 expires_at=self._expiry(stamp),
@@ -162,17 +169,20 @@ class QuotingService(Service):
                 # A refused acceptance changes nothing: the transaction rolls back, so
                 # the quotation stays open and a revision issued next marks it expired.
                 raise RuleViolationError(
-                    "that quotation has expired and must be reissued",
+                    "that quotation has expired and must be reissued. "
+                    f"Run cogwright billing quote {order.number}",
                     work_order_id=work_order_id,
                     expires_at=quotation.expires_at,
                 )
-            stamp = self.stamp()
+            stamp = posting_stamp(self.database, self.clock)
+            self._quotations.supersede(order.id, stamp, keep_id=quotation.id)
             accepted = self._quotations.save(
                 replace(
                     quotation, state=QuotationState.ACCEPTED, accepted_at=stamp, updated_at=stamp
                 )
             )
-            self._orders.save(replace(order, state=WorkOrderState.APPROVED, updated_at=stamp))
+            if order.state is WorkOrderState.QUOTED:
+                self._orders.save(replace(order, state=WorkOrderState.APPROVED, updated_at=stamp))
             self.record(
                 actor=actor,
                 action="quotation.accept",
@@ -188,7 +198,7 @@ class QuotingService(Service):
         with self.database.transaction():
             order = self._orders.get(work_order_id)
             quotation = self._require_open_quotation(work_order_id)
-            stamp = self.stamp()
+            stamp = posting_stamp(self.database, self.clock)
             declined = self._quotations.save(
                 replace(quotation, state=QuotationState.DECLINED, updated_at=stamp)
             )
@@ -218,7 +228,11 @@ class QuotingService(Service):
     def _require_open_quotation(self, work_order_id: str) -> Quotation:
         quotation = self._quotations.open_for(work_order_id)
         if quotation is None:
-            raise ConflictError("the job has no open quotation", work_order_id=work_order_id)
+            order = self._orders.get(work_order_id)
+            raise ConflictError(
+                f"the job has no open quotation. Run cogwright billing quote {order.number}",
+                work_order_id=work_order_id,
+            )
         return quotation
 
     def _tax_rate_for(self, customer_id: str) -> int:

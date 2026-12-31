@@ -10,8 +10,7 @@ _CUSTOMER_SCORECARDS_SQL = """
 SELECT c.code AS customer_code,
        c.name AS customer_name,
        count(DISTINCT w.id) AS jobs,
-       count(DISTINCT CASE WHEN w.state NOT IN ('released', 'invoiced', 'closed',
-                                                'cancelled')
+       count(DISTINCT CASE WHEN open_work(w.state)
                            THEN w.id END) AS open_jobs,
        coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
                                   THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor,
@@ -40,8 +39,7 @@ SELECT c.code AS customer_code,
        s.code AS site_code,
        s.name AS site_name,
        count(DISTINCT w.id) AS jobs,
-       count(DISTINCT CASE WHEN w.state NOT IN ('released', 'invoiced', 'closed',
-                                                'cancelled')
+       count(DISTINCT CASE WHEN open_work(w.state)
                            THEN w.id END) AS open_jobs,
        coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
                                   THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor

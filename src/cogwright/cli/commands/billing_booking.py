@@ -79,6 +79,7 @@ def labour_command(
 @click.argument("number")
 @click.option("--sku", required=True, help="Catalogue sku of the part fitted.")
 @click.option("--quantity", required=True, type=int, help="How many were fitted.")
+@click.option("--on", "performed_on", help="Original fit day for a correction (YYYY-MM-DD).")
 @click.option("--note", default="", help="Where it went or why it was fitted.")
 @click.option("--json", "as_json", is_flag=True, help="Emit the booked line as JSON.")
 @click.pass_context
@@ -87,6 +88,7 @@ def part_command(
     number: str,
     sku: str,
     quantity: int,
+    performed_on: str | None,
     note: str,
     as_json: bool,
 ) -> None:
@@ -98,6 +100,7 @@ def part_command(
             order.id,
             actor=runtime.settings.actor,
             sku=sku,
+            performed_on=performed_on,
             quantity=quantity,
             note=note,
         )

@@ -9,19 +9,27 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from cogwright.domain import invoicing_credits, invoicing_refunds
 from cogwright.domain.base import Service
+from cogwright.domain.corrections import historical_rate, next_step, reduction_commands, work_day
 from cogwright.domain.invoicing_payments import PaymentReports
 from cogwright.domain.postings import posting_stamp, require_open
 from cogwright.specs.clock import Clock, day_of, from_iso, to_iso
-from cogwright.specs.enums import InvoiceState, PaymentTerms, QuotationState, WorkOrderState
+from cogwright.specs.enums import (
+    InvoiceState,
+    PaymentTerms,
+    QuotationState,
+    RateClass,
+    WorkOrderState,
+)
 from cogwright.specs.errors import (
-    ConflictError,
     RuleViolationError,
     ValidationError,
 )
+from cogwright.specs.hours import Hours
 from cogwright.specs.ids import new_id
 from cogwright.specs.money import Money
 from cogwright.specs.records.billing_documents import (
@@ -58,6 +66,7 @@ class VoidPreview:
     state: str
     outstanding: Money
     work_order_id: str
+    supplement_to: str | None = None
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -66,6 +75,7 @@ class VoidPreview:
             "outstanding": self.outstanding.to_json(),
             "work_order": self.work_order_id,
             "clears": self.outstanding.to_json(),
+            **({"supplement_to": self.supplement_to} if self.supplement_to else {}),
         }
 
 
@@ -143,38 +153,163 @@ class InvoicingService(PaymentReports, Service):
         with self.database.transaction():
             order, quotation, customer = self._billable(work_order_id)
             stamp = posting_stamp(self.database, self.clock)
-            sequence = self._sequences.next("invoice")
-            chargeable = quotation.subtotal - quotation.discount - quotation.covered
-            invoice = Invoice(
-                id=new_id(INVOICE_PREFIX),
-                number=_invoice_number(self.clock.now(), sequence),
-                work_order_id=work_order_id,
-                quotation_id=quotation.id,
-                state=InvoiceState.ISSUED,
-                subtotal=chargeable,
-                tax=quotation.tax,
-                total=quotation.total,
-                paid=Money.zero(order.currency),
-                issued_at=stamp,
-                due_at=self._bill_due(quotation, stamp, customer.terms),
-                note=note,
-                created_at=stamp,
-                updated_at=stamp,
+            invoice = self._issue_bill(
+                quotation,
+                actor,
+                stamp,
+                self._bill_due(quotation, stamp, customer.terms),
+                quotation.chargeable,
+                quotation.tax,
+                note,
             )
-            self._invoices.add(invoice)
             self._orders.save(replace(order, state=WorkOrderState.INVOICED, updated_at=stamp))
-            self.record(
-                actor=actor,
-                action="invoice.issue",
-                entity=INVOICE_ENTITY,
-                entity_id=invoice.id,
-                payload={
-                    "number": invoice.number,
-                    "total": invoice.total.render(),
-                    "due_at": invoice.due_at,
-                },
-            )
         return invoice
+
+    def _issue_bill(
+        self,
+        quotation: Quotation,
+        actor: str,
+        stamp: str,
+        due: str,
+        subtotal: Money,
+        tax: Money,
+        note: str,
+        *,
+        parent: Invoice | None = None,
+        details: dict[str, str] | None = None,
+    ) -> Invoice:
+        invoice = Invoice(
+            id=new_id(INVOICE_PREFIX),
+            number=_invoice_number(self.clock.now(), self._sequences.next("invoice")),
+            work_order_id=quotation.work_order_id,
+            quotation_id=quotation.id,
+            state=InvoiceState.ISSUED,
+            subtotal=subtotal,
+            tax=tax,
+            total=subtotal + tax,
+            paid=Money.zero(subtotal.currency),
+            issued_at=stamp,
+            due_at=due,
+            note=note,
+            created_at=stamp,
+            updated_at=stamp,
+            supplement_to=parent.number if parent else None,
+        )
+        self._invoices.add(invoice)
+        self.record(
+            actor=actor,
+            action="invoice.issue",
+            entity=INVOICE_ENTITY,
+            entity_id=invoice.id,
+            payload={
+                "number": invoice.number,
+                "total": invoice.total.render(),
+                "due_at": due,
+                **(
+                    {
+                        "original_invoice_id": parent.id,
+                        "supplement_to": parent.number,
+                        "reason": note,
+                        **(details or {}),
+                    }
+                    if parent
+                    else {}
+                ),
+            },
+        )
+        return invoice
+
+    def supplement(
+        self,
+        invoice_number: str,
+        *,
+        actor: str,
+        reason: str,
+        amount: Money | None = None,
+        total: Money | None = None,
+        hours: Hours | None = None,
+        rate_class: RateClass | None = None,
+        performed_on: str | None = None,
+    ) -> Invoice:
+        """Issue only the extra charge against the original paid bill.
+
+        Amount and corrected total include tax. Dated hours are an additional
+        charge at the old rate, not a second booking of the original work.
+        """
+        actor = self.require_actor(actor)
+        usage = (
+            f'cogwright billing supplement {invoice_number} --amount <amount> --reason "correction"'
+        )
+        if not reason.strip() or sum(v is not None for v in (amount, total, hours)) != 1:
+            raise ValidationError(
+                f"Give one of --amount, --total or --hours and a reason. Run {usage}"
+            )
+        with self.database.transaction():
+            bill = self._invoices.by_number(invoice_number)
+            if bill.supplement_to:
+                bill = self._invoices.by_number(bill.supplement_to)
+            if bill.state not in {InvoiceState.PAID, InvoiceState.PART_PAID}:
+                raise RuleViolationError(
+                    f"A supplement needs a payment on the original bill. Run "
+                    f"{next_step(self.database, self._orders.get(bill.work_order_id))}"
+                )
+            order = self._orders.get(bill.work_order_id)
+            quote = self._quotations.get(bill.quotation_id)
+            stamp = posting_stamp(self.database, self.clock)
+            customer = self._customers.get(order.customer_id)
+            details: dict[str, str] = {}
+            bp = Decimal(quote.tax_rate_basis_points)
+            if hours is not None:
+                if not rate_class or not performed_on or hours.hundredths <= 0:
+                    raise ValidationError(
+                        f"Run cogwright billing supplement {bill.number} --class <class> "
+                        '--hours <hours> --on YYYY-MM-DD --reason "correction"'
+                    )
+                day = work_day(performed_on, self.clock)
+                rate = historical_rate(self.database, self.clock, order, day, rate_class)
+                subtotal = rate.scaled(hours.as_decimal())
+                tax = subtotal.scaled(bp / 10000)
+                details = {
+                    "hours": hours.render(),
+                    "rate_class": rate_class.value,
+                    "rate": rate.render(),
+                    "performed_on": str(day),
+                }
+            else:
+                if rate_class or performed_on:
+                    raise ValidationError(f"Only --hours takes --class and --on. Run {usage}")
+                if total is not None:
+                    billed = self.database.scalar(
+                        """SELECT sum(total_minor-credited_minor) FROM invoices
+                           WHERE work_order_id=? AND state NOT IN ('void','draft')""",
+                        (order.id,),
+                    )
+                    amount = total - Money(int(billed or 0), order.currency)
+                    if amount.minor < 0:
+                        hint = reduction_commands(bill, Money(-amount.minor, order.currency))
+                        raise RuleViolationError(f"The corrected total is lower. {hint}")
+                    details["corrected_total"] = total.render()
+                if amount is None or amount.currency != order.currency:
+                    raise ValidationError(f"Use the original bill currency. Run {usage}")
+                tax = amount.scaled(bp / (10000 + bp))
+                subtotal = amount - tax
+            if subtotal.minor <= 0:
+                raise RuleViolationError(
+                    f"No extra charge. Check existing bills with cogwright billing invoices "
+                    f"--customer {customer.code}"
+                )
+            self._require_credit_headroom(customer, subtotal + tax)
+            return self._issue_bill(
+                quote,
+                actor,
+                stamp,
+                self._due_date(stamp, customer.terms),
+                subtotal,
+                tax,
+                reason.strip(),
+                parent=bill,
+                details=details,
+            )
 
     def void(self, invoice_number: str, *, actor: str) -> Invoice:
         """Void an unpaid invoice."""
@@ -187,12 +322,13 @@ class InvoicingService(PaymentReports, Service):
         the write would turn down.
         """
         invoice = self._invoices.by_number(invoice_number)
-        invoicing_credits.refuse_a_void(invoice)
+        invoicing_credits.refuse_a_void(self, invoice)
         return VoidPreview(
             number=invoice.number,
             state=invoice.state.value,
             outstanding=invoice.outstanding,
             work_order_id=invoice.work_order_id,
+            supplement_to=invoice.supplement_to,
         )
 
     def credit(self, invoice_number: str, *, actor: str, amount: Money, reason: str) -> Invoice:
@@ -248,18 +384,18 @@ class InvoicingService(PaymentReports, Service):
         order = self._orders.get(work_order_id)
         if order.state is not WorkOrderState.RELEASED:
             raise RuleViolationError(
-                "an invoice follows the release of the unit",
+                "an invoice follows the release of the unit. "
+                f"Run {next_step(self.database, order)}",
                 work_order_id=work_order_id,
                 state=order.state.value,
             )
-        accepted = [
-            quotation
-            for quotation in self._quotations.list_for(work_order_id)
-            if quotation.state is QuotationState.ACCEPTED
-        ]
-        if not accepted:
-            raise ConflictError("no accepted quotation to invoice", work_order_id=work_order_id)
-        quotation = accepted[-1]
+        quotation = self._quotations.latest(work_order_id)
+        if quotation is None or quotation.state is not QuotationState.ACCEPTED:
+            action = "accept" if quotation and quotation.state is QuotationState.ISSUED else "quote"
+            raise RuleViolationError(
+                f"no accepted quotation to invoice. Run cogwright billing {action} {order.number}",
+                work_order_id=work_order_id,
+            )
         customer = self._customers.get(order.customer_id)
         self._require_credit_headroom(customer, quotation.total)
         return order, quotation, customer
@@ -324,6 +460,11 @@ class InvoicingService(PaymentReports, Service):
         the void invoice still carried a balance.
         """
         order = self._orders.get(work_order_id)
+        if self.database.scalar(
+            "SELECT 1 FROM invoices WHERE work_order_id=? AND state NOT IN ('void','draft')",
+            (work_order_id,),
+        ):
+            return
         if order.state is WorkOrderState.INVOICED:
             self._orders.save(replace(order, state=WorkOrderState.RELEASED, updated_at=stamp))
 
@@ -339,7 +480,8 @@ class InvoicingService(PaymentReports, Service):
         open_minor = self._invoices.open_balance(customer.id)
         if open_minor + total.minor > limit.minor:
             raise RuleViolationError(
-                "the invoice would take the account past its credit limit",
+                "the invoice would take the account past its credit limit. "
+                f"Run cogwright customer statement {customer.code}",
                 customer=customer.code,
                 limit=limit.render(),
                 open_balance=Money(open_minor, limit.currency).render(),

@@ -5,19 +5,18 @@ from __future__ import annotations
 from cogwright.store.movements import projection
 
 MONEY_QUERIES: dict[str, str] = {
-    "wip-customers": """
+    "wip-customers": projection("""
         SELECT c.code AS customer_code, c.name AS customer_name,
                count(*) AS jobs,
-               max(CAST(julianday('now') - julianday(w.opened_at) AS INTEGER)) AS oldest_days,
+               max(CAST(julianday(:today) - julianday(shop_day(w.opened_at,:zone))
+                   AS INTEGER)) AS oldest_days,
                sum(CASE WHEN w.state = 'awaiting_parts' THEN 1 ELSE 0 END) AS waiting_on_parts
           FROM work_orders w
           JOIN customers c ON c.id = w.customer_id
-         WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                           'in_progress', 'awaiting_parts', 'inspection', 'released',
-                           'invoiced', 'on_hold')
+         WHERE open_work(w.state)
          GROUP BY c.id
          ORDER BY oldest_days DESC, jobs DESC, c.code
-    """,
+    """),
     "quotes-customers": """
         SELECT c.code AS customer_code, c.name AS customer_name,
                count(*) AS quotations,
@@ -62,13 +61,13 @@ MONEY_QUERIES: dict[str, str] = {
          ORDER BY sum(b.outstanding_minor) DESC, c.code
     """),
     "job-margin": projection("""
-        SELECT w.number AS work_order,w.state,c.code AS customer_code,
+        SELECT w.number AS work_order,w.report_state AS state,c.code AS customer_code,
                render_money(sum(j.labour_minor),w.currency) AS labour,
                render_money(sum(j.parts_minor),w.currency) AS parts,
                render_money(sum(j.parts_cost_minor),w.currency) AS parts_cost,
-               render_money(sum(j.labour_minor+j.parts_minor-j.parts_cost_minor),w.currency)
+               render_money(sum(j.labour_minor+j.parts_minor-j.parts_cost_minor+j.adjustment_minor),w.currency)
                     AS margin
-          FROM jobs j JOIN work_orders w ON w.id=j.work_order_id
+          FROM jobs j JOIN job_states w ON w.id=j.work_order_id
           JOIN customers c ON c.id=w.customer_id GROUP BY w.id ORDER BY w.number
     """),
     "chases": projection("""
@@ -178,9 +177,7 @@ MONEY_QUERIES: dict[str, str] = {
           FROM work_orders w
           JOIN customers c ON c.id = w.customer_id
           JOIN sites s ON s.id = w.site_id
-         WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                           'in_progress', 'awaiting_parts', 'inspection', 'released',
-                           'invoiced', 'on_hold')
+         WHERE open_work(w.state)
          GROUP BY s.id
          ORDER BY jobs DESC, c.code, s.code
     """,
@@ -199,9 +196,7 @@ MONEY_QUERIES: dict[str, str] = {
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours
           FROM work_orders w
           JOIN work_order_labour l ON l.work_order_id = w.id
-         WHERE w.state IN ('draft', 'intake', 'diagnosed', 'quoted', 'approved',
-                           'in_progress', 'awaiting_parts', 'inspection', 'released',
-                           'invoiced', 'on_hold')
+         WHERE open_work(w.state)
          GROUP BY l.technician
          ORDER BY jobs DESC, l.technician
     """,
@@ -654,7 +649,7 @@ MONEY_QUERIES: dict[str, str] = {
             SELECT work_order_id,sum(billed) AS total FROM movements GROUP BY work_order_id
         )
         SELECT c.code AS customer,s.code AS site,s.name AS name,count(*) AS jobs,
-               sum(w.state NOT IN ('released','invoiced','closed','cancelled')) AS open_jobs,
+               sum(open_work(w.state)) AS open_jobs,
                render_money(coalesce(sum(i.total),0),c.currency) AS invoiced
           FROM work_orders w JOIN sites s ON s.id=w.site_id
           JOIN customers c ON c.id=w.customer_id

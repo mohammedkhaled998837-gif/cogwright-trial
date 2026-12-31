@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from cogwright.cli.main import cli, invoke
+from cogwright.store.migrations import MIGRATIONS
 
 DOCS = Path(__file__).resolve().parent.parent / "docs"
 README = Path(__file__).resolve().parent.parent / "README.md"
@@ -57,6 +58,7 @@ def test_the_runbook_documents_a_usable_number_of_commands() -> None:
 def test_every_documented_command_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("COGWRIGHT_DB", str(tmp_path / "runbook.db"))
     monkeypatch.setenv("COGWRIGHT_ACTOR", "runbook")
     monkeypatch.setenv("COGWRIGHT_LOG_LEVEL", "error")
@@ -73,6 +75,9 @@ def test_every_documented_command_runs(
         answers_nothing = arguments[0] == "report" or arguments[:2] == ["tool", "due"]
         acceptable = {0, 1} if answers_nothing else {0}
         assert code in acceptable, f"{' '.join(arguments)} exited {code}: {capsys.readouterr().err}"
+
+    for name in ("book.csv", "invoices.csv", "payments.csv"):
+        assert (tmp_path / name).is_file()
 
 
 def _seed_the_shop(capsys: pytest.CaptureFixture[str]) -> None:
@@ -181,6 +186,19 @@ def test_the_walkthrough_is_a_list_of_cogwright_commands() -> None:
 
     assert len(commands) >= 10
     assert all(command.startswith("cogwright ") for command in commands)
+    currencies = [
+        shlex.split(command)[shlex.split(command).index("--currency") + 1]
+        for command in commands
+        if "--currency" in command
+    ]
+    assert currencies and set(currencies) == {"USD"}
+
+
+def test_readme_status_tracks_the_schema_without_a_stale_test_count() -> None:
+    text = " ".join(README.read_text(encoding="utf-8").lower().split())
+    assert f"migrations 1 to {MIGRATIONS[-1].version}," in text
+    assert not re.search(r"\b[\d,]+ tests\b", text)
+    assert "an an unexpected" not in text
 
 
 def test_the_walkthrough_runs_from_start_to_finish(

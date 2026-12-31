@@ -12,7 +12,7 @@ from collections.abc import Callable
 from datetime import date
 from typing import Any
 
-from cogwright.specs.clock import day_of, from_iso, start_of_day, to_iso
+from cogwright.specs.clock import start_of_day, to_iso
 from cogwright.specs.errors import StorageError, ValidationError
 from cogwright.store.database import Database
 
@@ -96,6 +96,9 @@ WITH journal(invoice_id, id, kind, at, amount_minor, tax, reason, actor) AS (
     HAVING :since IS NULL OR min(h.at) >= :since
 ), documents AS (
     SELECT i.id, i.number, i.work_order_id, i.quotation_id, i.currency,
+           (SELECT json_extract(a.payload,'$.supplement_to') FROM audit_log a
+             WHERE a.entity='invoice' AND a.entity_id=i.id AND a.action='invoice.issue'
+             ORDER BY a.id LIMIT 1) AS supplement_to,
            i.subtotal_minor, i.tax_minor, i.total_minor, i.issued_at,
            b.due_at, b.paid_minor, b.credited_minor, b.written_off_minor, b.outstanding_minor,
            i.note, i.created_at,
@@ -113,7 +116,8 @@ WITH journal(invoice_id, id, kind, at, amount_minor, tax, reason, actor) AS (
 ), quote_actions(quote_id,at,priced,accepted,declined) AS (
     SELECT id, issued_at, 1,0,0 FROM quotations WHERE issued_at IS NOT NULL
     UNION ALL
-    SELECT q.id, coalesce(q.superseded_at,n.issued_at), -1,0,0 FROM quotations q
+    SELECT q.id, coalesce(q.superseded_at,n.issued_at), -1,
+           CASE WHEN q.accepted_at IS NULL THEN 0 ELSE -1 END,0 FROM quotations q
       LEFT JOIN quotations n ON n.work_order_id=q.work_order_id AND n.revision=q.revision+1
      WHERE q.state='superseded'
     UNION ALL
@@ -128,7 +132,7 @@ WITH journal(invoice_id, id, kind, at, amount_minor, tax, reason, actor) AS (
       FROM quote_actions a JOIN quotations q ON q.id = a.quote_id
      WHERE a.at IS NOT NULL AND (:since IS NULL OR a.at >= :since)
        AND (:until IS NULL OR a.at < :until)
-), labour_entries AS (
+), original_labour AS (
     SELECT id, work_order_id, performed_on, recorded_at, technician, rate_class,
            hours_hundredths, rate_minor
       FROM work_order_labour
@@ -136,6 +140,16 @@ WITH journal(invoice_id, id, kind, at, amount_minor, tax, reason, actor) AS (
     SELECT line_id, work_order_id, booked_on, recorded_at, technician, rate_class,
            hours_hundredths, rate_minor
       FROM booking_returns WHERE technician IS NOT NULL
+), labour_entries AS (
+    -- Retain the real service day on the line. Only an explicit correction
+    -- reports on its posting day, even after that line is itself returned.
+    SELECT l.id,l.work_order_id,
+           CASE WHEN a.id IS NULL THEN l.performed_on
+                ELSE shop_day(l.recorded_at,:zone) END AS performed_on,
+           l.recorded_at,l.technician,l.rate_class,l.hours_hundredths,l.rate_minor
+      FROM original_labour l LEFT JOIN audit_log a
+        ON a.entity='work_order' AND a.entity_id=l.work_order_id AND a.action='labour.book'
+       AND json_extract(a.payload,'$.correction')=1 AND json_extract(a.payload,'$.line_id')=l.id
     UNION ALL
     SELECT line_id, work_order_id, shop_day(returned_at,:zone), returned_at,
            technician, rate_class, -hours_hundredths, rate_minor
@@ -165,15 +179,41 @@ WITH journal(invoice_id, id, kind, at, amount_minor, tax, reason, actor) AS (
     SELECT *, shop_day(recorded_at,:zone) AS day FROM part_entries
      WHERE (:since IS NULL OR recorded_at >= :since) AND (:until IS NULL OR recorded_at < :until)
 )
-, jobs AS (
+, job_states AS (
+    SELECT w.*,
+           CASE WHEN :until IS NULL OR w.updated_at < :until THEN w.state
+                WHEN EXISTS (SELECT 1 FROM invoices i WHERE i.work_order_id=w.id
+                             AND i.issued_at < :until
+                             AND (i.voided_at IS NULL OR i.voided_at >= :until)) THEN 'invoiced'
+                ELSE coalesce((SELECT json_extract(a.payload,'$.from') FROM audit_log a
+                         WHERE a.entity='work_order' AND a.entity_id=w.id
+                           AND a.action='work_order.transition' AND a.at>=:until
+                         ORDER BY a.at,a.id LIMIT 1), w.state) END AS report_state
+      FROM work_orders w
+), jobs AS (
     SELECT id AS work_order_id, shop_day(opened_at,:zone) AS day, 0 AS labour_minor,
-           0 AS parts_minor, 0 AS parts_cost_minor FROM work_orders
+           0 AS parts_minor, 0 AS parts_cost_minor, 0 AS adjustment_minor,
+           0 AS billed_labour_minor FROM work_orders
      WHERE (:since IS NULL OR opened_at >= :since) AND (:until IS NULL OR opened_at < :until)
     UNION ALL
-    SELECT work_order_id, day, value_minor, 0, 0 FROM booked
+    SELECT work_order_id, day, value_minor, 0, 0, 0, 0 FROM booked
     UNION ALL
-    SELECT work_order_id, day, 0, quantity * unit_price_minor, quantity * unit_cost_minor
+    SELECT work_order_id, day, 0, quantity * unit_price_minor, quantity * unit_cost_minor, 0, 0
       FROM fitted
+    UNION ALL
+    -- The lines above already include the full list price. Apply only the
+    -- concession on a regular bill, and the net change on a credit or supplement.
+    SELECT m.work_order_id, m.day, 0, 0, 0,
+           CASE WHEN m.kind='credit' OR json_extract(a.payload,'$.original_invoice_id') IS NOT NULL
+                THEN m.billed-m.tax
+                WHEN m.kind='void' THEN q.discount_minor+q.covered_minor
+                ELSE -q.discount_minor-q.covered_minor END,
+           CASE WHEN m.kind='credit' OR json_extract(a.payload,'$.original_invoice_id') IS NOT NULL
+                THEN 0 WHEN m.kind='void' THEN -q.labour_minor ELSE q.labour_minor END
+      FROM movements m JOIN invoices i ON i.id=m.invoice_id
+      JOIN quotations q ON q.id=i.quotation_id
+      LEFT JOIN audit_log a ON a.entity='invoice' AND a.entity_id=i.id AND a.action='invoice.issue'
+     WHERE m.kind IN ('invoice','void','credit')
 )
 """
 
@@ -243,9 +283,6 @@ def movements(
     problems = missing_dates(database, account)
     if problems:
         raise StorageError("money history is incomplete: " + problems[0], problems=problems)
-    database.connection.create_function(
-        "shop_day", 2, lambda stamp, tz: day_of(from_iso(stamp), tz).isoformat() if stamp else None
-    )
     return database.query(
         sql,
         {
