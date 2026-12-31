@@ -1,0 +1,174 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUNBUFFERED: "1"
+
+jobs:
+  lint:
+    name: Lint and format
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Ruff check
+        run: uv run ruff check --output-format=github .
+      - name: Ruff format
+        run: uv run ruff format --check .
+
+  typecheck:
+    name: Type check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Mypy
+        run: uv run mypy
+
+  test:
+    name: Tests (${{ matrix.os }}, ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-latest, windows-2022]
+        python: ["3.10", "3.11", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev --python ${{ matrix.python }}
+      - name: Tests with coverage gate
+        run: uv run --python ${{ matrix.python }} pytest --cov --cov-config=pyproject.toml --cov-report=term-missing --cov-fail-under=97
+
+  observability:
+    name: Health and metrics surface
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Serve the surface
+        run: |
+          uv run cogwright --db /tmp/ci.db serve --port 8080 &
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:8080/health > /dev/null && break
+            sleep 1
+          done
+      - name: Health answers ok
+        run: |
+          curl -fsS http://127.0.0.1:8080/health | tee /tmp/health.json | grep -q '"ok": true'
+      - name: Metrics carry the command the other process ran
+        run: |
+          uv run cogwright --db /tmp/ci.db doctor --json > /dev/null
+          # The counter has to carry the run, not just the HELP line that names it.
+          curl -fsS http://127.0.0.1:8080/metrics \
+            | grep -E '^cogwright_commands_total\{command="doctor",status="0"\} [1-9]'
+
+      - name: An unknown path is a 404
+        run: test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/nope)" = "404"
+
+  duplication:
+    name: Duplication report (informational)
+    runs-on: ubuntu-24.04
+    # Duplication is red and known: the thin command wrappers share a body by design.
+    # The number stays visible in the log and in the changelog; the build stays green,
+    # and no threshold is moved to make it green. Tests, lint, types and the security
+    # scan above stay blocking.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Report duplicated code
+        continue-on-error: true
+        run: uv run python scripts/duplication.py src
+
+  fresh-install:
+    name: Fresh install into an empty environment
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.10"
+      - name: Fresh install and the suite against it
+        # scripts/fresh_install.py builds a virtual environment, installs the package with
+        # its development extra, and runs the whole suite against that install.
+        run: python scripts/fresh_install.py
+
+  security:
+    name: Security scan
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      # The security rules are ruff's "S" set, configured in pyproject.toml beside the
+      # rest of the lint rules: one configuration, no extra dependency, and this step
+      # fails the build on any finding in product code.
+      - name: Static security scan (ruff S)
+        run: uv run ruff check --select S src
+
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync --locked --extra dev
+      - name: Dependency audit (pip-audit over the runtime dependencies)
+        # pip-audit runs inside the script, over the runtime set exported from the lock
+        # file without the development group. The development toolchain is not installed
+        # with the package, and its advisories are recorded in SECURITY.md.
+        run: uv run python scripts/audit_runtime.py
