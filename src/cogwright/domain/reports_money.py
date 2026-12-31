@@ -203,7 +203,9 @@ class MoneyReports(BookReports, ChaseReports, WriteOffReports, ReportBase):
                 due=self._money(row["due_minor"]),
                 oldest_due_at=str(row["oldest_due_at"]),
             )
-            for row in self._queries.overdue_by_site(today=today)
+            for row in self._queries.overdue_by_site(
+                today=today, moment=to_iso(as_of) if as_of else None
+            )
         ]
 
     def overdue_by_step(self, *, as_of: datetime | None = None) -> list[OverdueStep]:
@@ -249,7 +251,9 @@ class MoneyReports(BookReports, ChaseReports, WriteOffReports, ReportBase):
                 due=self._money(row["due_minor"]),
                 oldest_due_at=str(row["oldest_due_at"]),
             )
-            for row in self._queries.overdue_by_customer(today=today)
+            for row in self._queries.overdue_by_customer(
+                today=today, moment=to_iso(as_of) if as_of else None
+            )
         ]
 
     def recoveries_by_quarter(
@@ -353,14 +357,13 @@ class MoneyReports(BookReports, ChaseReports, WriteOffReports, ReportBase):
         counted in the month it was written in rather than the one the UTC clock was still in.
         """
         start, end = self._window(since, until)
-        shift = zone_shift(start_of_day(self.clock.today(), self.clock.zone))
         return [
             CreditMonth(
                 month=str(row["month"]),
                 notes=int(row["notes"]),
                 credited=self._money(int(row["credited_minor"])),
             )
-            for row in self._queries.credit_months(shift, since=start, until=end)
+            for row in self._queries.credit_months(since=start, until=end)
         ]
 
     def credit_notes_by_quarter(

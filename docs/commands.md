@@ -10,6 +10,7 @@ file and the parser ever disagree.
 | `cogwright backup restore` | Replace the database with a verified backup. |
 | `cogwright backup verify` | Check a backup file without writing anything. |
 | `cogwright billing accept` | Accept the open quotation and approve the work. |
+| `cogwright billing close-month` | Close YYYY-MM to new postings. Later corrections keep their own dates. |
 | `cogwright billing credit` | Credit part or all of an invoice, with the reason written down. |
 | `cogwright billing decline` | Decline the open quotation and cancel the job. |
 | `cogwright billing invoice` | Bill the accepted quotation for a released job; `--dry-run` previews it. |
@@ -17,11 +18,11 @@ file and the parser ever disagree.
 | `cogwright billing labour` | Book hours against a job at the rate card. |
 | `cogwright billing lines` | Show the labour and parts booked to a job. |
 | `cogwright billing part` | Fit a part to a job, taking it off the shelf. |
-| `cogwright billing pay` | Record a payment against an invoice. |
+| `cogwright billing pay` | Record a payment against an invoice. Use `--on YYYY-MM-DD` for the actual day and `--reference` to prevent a duplicate payment or receipt. |
 | `cogwright billing quotations` | Show every revision of a job's quotation. |
 | `cogwright billing quote` | Price the booked work and issue it as a new revision. |
 | `cogwright billing terms` | Re-make a bill's terms while it is open: `--days` sets how long from issue it is due, and a settled or void bill refuses. |
-| `cogwright billing receipt` | Book one payment against the oldest invoices the account owes; `--dry-run` shows the split first. |
+| `cogwright billing receipt` | Book one payment against the oldest invoices the account owes. The same `--on` and `--reference` options apply as for `pay`. Use `--dry-run` to see the split first. |
 | `cogwright billing refund` | Pay money back against an invoice the customer already settled. |
 | `cogwright billing unbook` | Take wrongly booked hours off a job. |
 | `cogwright billing unfit` | Take a part back off a job and put it on the shelf. |

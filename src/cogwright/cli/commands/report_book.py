@@ -18,7 +18,7 @@ from cogwright.cli.commands.report_morning import morning_command, week_command
 from cogwright.cli.main_support import checked_top, runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_money_types import BookMonth, BookSiteRow
-from cogwright.specs.calendar import as_of_moment
+from cogwright.specs.calendar import cap_window, report_cutoff
 from cogwright.specs.errors import NoResultError
 from cogwright.specs.money import Money
 
@@ -128,9 +128,12 @@ def book_command(
     as_json: bool,
 ) -> None:
     """The money book in one screen: owed now, given up and recovered in a window."""
-    as_of = as_of_moment(as_of_text)
     with runtime_from(ctx) as runtime:
+        as_of = report_cutoff(as_of_text, runtime.clock.zone)
+        until = cap_window(until, as_of, runtime.clock.zone)
         reports = runtime.reports()
+        if days is not None:
+            since = reports.window_start(since, until, days)
         if by_month:
             _emit_book_months(reports.book_by_month(since=since, until=until), as_json)
             return
@@ -154,7 +157,7 @@ def book_command(
             _emit_book_sites(places, as_json=as_json)
             return
         if by_customer:
-            lines = reports.book_by_customer(days=days, since=since, until=until)
+            lines = reports.book_by_customer(since=since, until=until)
             if min_amount is not None:
                 floor = Money.parse(min_amount, runtime.settings.currency).minor
                 lines = [
@@ -197,7 +200,7 @@ def book_command(
             if not lines:
                 raise NoResultError("the book is empty")
             return
-        summary = reports.book(days=days, since=since, until=until, as_of=as_of)
+        summary = reports.book(since=since, until=until, as_of=as_of)
     if as_json:
         emit_json(
             {

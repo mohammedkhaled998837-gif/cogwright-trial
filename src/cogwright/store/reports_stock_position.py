@@ -7,6 +7,7 @@ count variance is the one movement that adjusts it.
 
 from __future__ import annotations
 
+from cogwright.store.movements import movement_report, projection
 from cogwright.store.statements import statement, statement_one
 
 _STOCK_POSITION_SQL = """
@@ -38,14 +39,10 @@ SELECT count(*) AS parts,
 """
 
 
-_TAX_COLLECTED_SQL = """
-SELECT coalesce((SELECT sum(i.tax_minor) FROM invoices i
-                  WHERE i.issued_at >= ? AND i.state <> 'void'), 0) AS invoiced_minor,
-       coalesce((SELECT sum(n.tax_minor) FROM credit_notes n
-                  JOIN invoices i ON i.id = n.invoice_id
-                 WHERE i.issued_at >= ? AND i.state <> 'void'), 0)
-           AS credited_minor
-"""
+_TAX_COLLECTED_SQL = projection("""
+SELECT coalesce(sum(max(tax,0)),0) AS invoiced_minor,
+       coalesce(sum(max(-tax,0)),0) AS credited_minor FROM movements
+""")
 
 _STOCK_COUNTS_SQL = """
 SELECT p.sku, p.name, sc.shelf_before, sc.counted, sc.variance, sc.reason,
@@ -100,14 +97,7 @@ class StockPositionQueries:
 
     stock_value = statement_one(_STOCK_VALUE_SQL, lambda: (), "stock value")
 
-    tax_collected = statement_one(
-        _TAX_COLLECTED_SQL,
-        lambda since: (
-            since,
-            since,
-        ),
-        "Tax invoiced and tax given back by credit notes, since an instant.",
-    )
+    tax_collected = movement_report(_TAX_COLLECTED_SQL)
 
     stock_counts = statement(
         _STOCK_COUNTS_SQL,

@@ -8,28 +8,15 @@ when they sit next to one another.
 
 from __future__ import annotations
 
-import sqlite3
-
 from cogwright.store.database import Database
-from cogwright.store.statements import windowed
+from cogwright.store.movements import movement_report, projection
 
-_JOB_MARGIN_BY_MONTH_SQL = """
-SELECT substr(w.opened_at, 1, 7) AS month,
-       count(*) AS jobs,
-       coalesce(sum((SELECT sum((l.hours_hundredths * l.rate_minor + 50) / 100)
-                       FROM work_order_labour l WHERE l.work_order_id = w.id)), 0)
-           AS labour_minor,
-       coalesce(sum((SELECT sum(p.quantity * p.unit_price_minor)
-                       FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-           AS parts_minor,
-       coalesce(sum((SELECT sum(p.quantity * p.unit_cost_minor)
-                       FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-           AS parts_cost_minor
-  FROM work_orders w
-{where}
- GROUP BY month
- ORDER BY month DESC
-"""
+_JOB_MARGIN_BY_MONTH_SQL = projection("""
+SELECT substr(day,1,7) AS month, count(DISTINCT work_order_id) AS jobs,
+       sum(labour_minor) AS labour_minor, sum(parts_minor) AS parts_minor,
+       sum(parts_cost_minor) AS parts_cost_minor
+  FROM jobs GROUP BY month ORDER BY month DESC
+""")
 
 
 class JobMarginQueries:
@@ -38,93 +25,34 @@ class JobMarginQueries:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def job_margin(self, *, since: str) -> list[sqlite3.Row]:
-        """Revenue and cost per job, for the jobs that have work recorded on them."""
-        return self._database.query(
-            """
-            SELECT w.number, w.state, c.code AS customer_code,
-                   coalesce((SELECT sum((l.hours_hundredths * l.rate_minor + 50) / 100)
-                               FROM work_order_labour l WHERE l.work_order_id = w.id), 0)
-                       AS labour_minor,
-                   coalesce((SELECT sum(p.quantity * p.unit_price_minor)
-                               FROM work_order_parts p WHERE p.work_order_id = w.id), 0)
-                       AS parts_minor,
-                   coalesce((SELECT sum(p.quantity * p.unit_cost_minor)
-                               FROM work_order_parts p WHERE p.work_order_id = w.id), 0)
-                       AS parts_cost_minor
-              FROM work_orders w
-              JOIN customers c ON c.id = w.customer_id
-             WHERE w.opened_at >= ?
-             ORDER BY w.opened_at DESC, w.number DESC
-            """,
-            (since,),
-        )
-
-    def job_margin_by_site(self, *, since: str) -> list[sqlite3.Row]:
-        """Booked labour, parts and margin added up per site, for jobs opened since `since`.
-
-        The site is where the machines are, so this is the view that says which address the
-        work was worth doing. The sums are the same subqueries the job report uses, so the
-        sites add up to the accounts they belong to.
-        """
-        return self._database.query(
-            """
-            SELECT c.code AS customer_code,
-                   s.code AS site_code,
-                   s.name AS site_name,
-                   count(*) AS jobs,
-                   coalesce(sum((SELECT sum((l.hours_hundredths * l.rate_minor + 50) / 100)
-                                   FROM work_order_labour l WHERE l.work_order_id = w.id)), 0)
-                       AS labour_minor,
-                   coalesce(sum((SELECT sum(p.quantity * p.unit_price_minor)
-                                   FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-                       AS parts_minor,
-                   coalesce(sum((SELECT sum(p.quantity * p.unit_cost_minor)
-                                   FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-                       AS parts_cost_minor
-              FROM work_orders w
-              JOIN customers c ON c.id = w.customer_id
-              JOIN sites s ON s.id = w.site_id
-             WHERE w.opened_at >= ?
-             GROUP BY s.id
-             ORDER BY parts_minor DESC, c.code, s.code
-            """,
-            (since,),
-        )
-
-    job_margin_by_month = windowed(
-        _JOB_MARGIN_BY_MONTH_SQL,
-        "w.opened_at",
-        lambda since=None, until=None: (since, until),
-        "Booked labour, parts and margin added up per month of opening, newest first.",
+    job_margin_by_month = movement_report(_JOB_MARGIN_BY_MONTH_SQL)
+    job_margin = movement_report(
+        projection("""
+        SELECT w.number,w.state,c.code AS customer_code,
+               sum(j.labour_minor) AS labour_minor,sum(j.parts_minor) AS parts_minor,
+               sum(j.parts_cost_minor) AS parts_cost_minor
+          FROM jobs j JOIN work_orders w ON w.id=j.work_order_id
+          JOIN customers c ON c.id=w.customer_id GROUP BY w.id
+         ORDER BY w.opened_at DESC,w.number DESC
+    """)
     )
-
-    def job_margin_by_customer(self, *, since: str) -> list[sqlite3.Row]:
-        """Booked labour, parts and margin added up per account, for jobs opened since `since`.
-
-        A job list says which jobs earned; an owner deciding where to spend the next hour
-        asks which accounts do. The margin is summed from the lines the same way the job rows
-        are built, so the accounts add up to the job report they came from.
-        """
-        return self._database.query(
-            """
-            SELECT c.code AS customer_code,
-                   c.name AS customer_name,
-                   count(*) AS jobs,
-                   coalesce(sum((SELECT sum((l.hours_hundredths * l.rate_minor + 50) / 100)
-                                   FROM work_order_labour l WHERE l.work_order_id = w.id)), 0)
-                       AS labour_minor,
-                   coalesce(sum((SELECT sum(p.quantity * p.unit_price_minor)
-                                   FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-                       AS parts_minor,
-                   coalesce(sum((SELECT sum(p.quantity * p.unit_cost_minor)
-                                   FROM work_order_parts p WHERE p.work_order_id = w.id)), 0)
-                       AS parts_cost_minor
-              FROM work_orders w
-              JOIN customers c ON c.id = w.customer_id
-             WHERE w.opened_at >= ?
-             GROUP BY c.id
-             ORDER BY (labour_minor + parts_minor - parts_cost_minor) DESC, c.code
-            """,
-            (since,),
-        )
+    job_margin_by_site = movement_report(
+        projection("""
+        SELECT c.code AS customer_code,s.code AS site_code,s.name AS site_name,
+               count(DISTINCT w.id) AS jobs,sum(j.labour_minor) AS labour_minor,
+               sum(j.parts_minor) AS parts_minor,sum(j.parts_cost_minor) AS parts_cost_minor
+          FROM jobs j JOIN work_orders w ON w.id=j.work_order_id
+          JOIN customers c ON c.id=w.customer_id JOIN sites s ON s.id=w.site_id
+         GROUP BY s.id ORDER BY parts_minor DESC,c.code,s.code
+    """)
+    )
+    job_margin_by_customer = movement_report(
+        projection("""
+        SELECT c.code AS customer_code,c.name AS customer_name,
+               count(DISTINCT w.id) AS jobs,sum(j.labour_minor) AS labour_minor,
+               sum(j.parts_minor) AS parts_minor,sum(j.parts_cost_minor) AS parts_cost_minor
+          FROM jobs j JOIN work_orders w ON w.id=j.work_order_id
+          JOIN customers c ON c.id=w.customer_id GROUP BY c.id
+         ORDER BY (labour_minor + parts_minor - parts_cost_minor) DESC,c.code
+    """)
+    )

@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from cogwright.specs.clock import Clock, to_iso
 from cogwright.specs.errors import StorageError
 from cogwright.store.database import Database
+from cogwright.store.legacy_postings import restore_history
 from cogwright.store.schema import (
     CALIBRATION_SCHEMA,
     CONDITION_SCHEMA,
@@ -30,6 +31,7 @@ from cogwright.store.schema_credit_notes import CREDIT_NOTES_SCHEMA
 from cogwright.store.schema_credit_tax import CREDIT_TAX_SCHEMA
 from cogwright.store.schema_metrics import COMMAND_METRICS_SCHEMA
 from cogwright.store.schema_payments import INVOICE_PAYMENTS_SCHEMA
+from cogwright.store.schema_postings import POSTINGS_SCHEMA
 from cogwright.store.schema_purchasing import PURCHASING_SCHEMA
 from cogwright.store.schema_rates import LABOUR_RATE_CURRENCY_SCHEMA
 from cogwright.store.schema_recoveries import INVOICE_RECOVERIES_SCHEMA
@@ -75,6 +77,7 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration(version=20, name="invoice_write_off", statements=WRITE_OFF_SCHEMA),
     Migration(version=21, name="invoice_write_offs", statements=INVOICE_WRITE_OFFS_SCHEMA),
     Migration(version=22, name="invoice_recoveries", statements=INVOICE_RECOVERIES_SCHEMA),
+    Migration(version=23, name="dated_postings", statements=POSTINGS_SCHEMA),
 )
 
 
@@ -142,6 +145,8 @@ def apply(database: Database, clock: Clock) -> list[int]:
             )
             for statement in migration.statements:
                 database.execute(statement)
+            if migration.version == 23:
+                restore_history(database)
             database.execute(
                 "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
                 (migration.version, migration.name, to_iso(clock.now())),

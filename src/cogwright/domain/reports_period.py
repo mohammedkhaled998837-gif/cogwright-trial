@@ -189,9 +189,14 @@ class PeriodReports:
         """
         billed = {
             (row.customer_code, row.site_code): row
-            for row in self.revenue_by_site(since=since, until=until)
+            for row in self.revenue_by_site(days=None, since=since, until=until)
         }
-        taken = {(row.site_code): row for row in self.cash_by_site(since=since, until=until)}
+        taken: dict[tuple[str, str], int] = {}
+        names: dict[tuple[str, str], str] = {}
+        for payment in self.cash_by_site(since=since, until=until):
+            place = (payment.customer_code, payment.site_code)
+            taken[place] = taken.get(place, 0) + payment.received.minor
+            names[place] = payment.site_name
         back = {
             (row.customer_code, row.site_code): row
             for row in self.refunds_by_site(since=since, until=until)
@@ -204,7 +209,7 @@ class PeriodReports:
             (row.customer_code, row.site_code): row
             for row in self.recoveries_by_site(since=since, until=until)
         }
-        keys = sorted(set(billed) | set(back) | set(given_up) | set(recovered))
+        keys = sorted(set(billed) | set(taken) | set(back) | set(given_up) | set(recovered))
         built: list[CloseSite] = []
         for key in keys:
             invoice = billed.get(key)
@@ -216,8 +221,9 @@ class PeriodReports:
                 else given_up[key].site_name
                 if key in given_up
                 else recovered[key].site_name
+                if key in recovered
+                else names[key]
             )
-            cash = taken.get(key[1])
             built.append(
                 CloseSite(
                     customer_code=key[0],
@@ -225,7 +231,7 @@ class PeriodReports:
                     site_name=name,
                     bills=0 if invoice is None else invoice.invoices,
                     invoiced=self._money(0 if invoice is None else invoice.invoiced.minor),
-                    received=self._money(0 if cash is None else cash.received.minor),
+                    received=self._money(taken.get(key, 0)),
                     refunded=self._money(0 if key not in back else back[key].refunded.minor),
                     written_off=self._money(
                         0 if key not in given_up else given_up[key].written_off.minor

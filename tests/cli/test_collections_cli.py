@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 from tests.cli import support
+from tests.desk_day import desk_now
 
 from cogwright.cli.main import invoke
 
@@ -34,7 +35,7 @@ def _error(capsys: pytest.CaptureFixture[str]) -> Any:
 
 def _backdate(database: Path, days: int) -> None:
     """Push the invoice's due date into the past, so the real clock sees it as late."""
-    due = (datetime.now(tz=timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+    due = (desk_now() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
     with sqlite3.connect(database) as connection:
         connection.execute("UPDATE invoices SET due_at = ?", (due,))
         connection.commit()
@@ -93,7 +94,7 @@ def test_the_board_can_be_aged_against_another_day(
 ) -> None:
     support.invoiced(capsys)
     # The invoice falls due thirty days out, so this stands well past the escalation day.
-    later = (datetime.now(tz=timezone.utc) + timedelta(days=130)).strftime("%Y-%m-%d")
+    later = (desk_now() + timedelta(days=130)).strftime("%Y-%m-%d")
     assert invoke(["collections", "board", "--as-of", later, "--json"]) == 0
     row = _json(capsys)[0]
     assert row["next_step"] == "escalation"

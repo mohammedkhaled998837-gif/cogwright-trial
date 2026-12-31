@@ -100,14 +100,10 @@ def test_a_credited_bill_cannot_then_be_voided(shop: Workshop) -> None:
     assert net.minor >= 0
 
 
-def test_tax_credited_off_an_older_bill_does_not_make_the_window_negative(
+def test_a_credit_takes_its_tax_off_the_month_it_was_made_in(
     shop: Workshop, database: Database, clock: object
 ) -> None:
-    """The report is about one period's bills, both sides of it.
-
-    A bill issued before the window and credited inside it made "tax invoiced less tax
-    credited" negative: the credit was counted and the bill it came off was not.
-    """
+    """The credit reverses tax in this window, even with no new bills."""
     from datetime import timedelta
 
     from cogwright.domain.billing import BillingService
@@ -128,5 +124,5 @@ def test_tax_credited_off_an_older_bill_does_not_make_the_window_negative(
     )
 
     assert invoiced == Money.zero("USD")
-    assert credited == Money.zero("USD"), "a bill outside the window is not in it, either side"
-    assert net == Money.zero("USD")
+    assert credited == Money(253, "USD")
+    assert net == Money(-253, "USD")

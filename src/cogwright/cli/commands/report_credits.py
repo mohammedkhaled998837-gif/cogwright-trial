@@ -13,6 +13,7 @@ import click
 from cogwright.cli.boards import Board, emit_board
 from cogwright.cli.main_support import runtime_from
 from cogwright.cli.render import emit_json
+from cogwright.specs.calendar import shop_date
 from cogwright.specs.errors import NoResultError
 
 MONTHS_BOARD = Board(
@@ -61,23 +62,25 @@ REASONS_BOARD = Board(
     empty="no credit notes in that window",
 )
 
-CREDITS_BOARD = Board(
-    build=lambda row: {
-        "when": row.credited_at[:10],
-        "invoice": row.invoice_number,
-        "customer": row.customer_code,
-        "amount": row.amount.render(),
-        "reason": row.reason,
-    },
-    columns=(
-        ("WHEN", "when"),
-        ("BILL", "invoice"),
-        ("ACCOUNT", "customer"),
-        ("AMOUNT", "amount"),
-        ("REASON", "reason"),
-    ),
-    empty="no credit notes in that window",
-)
+
+def _credit_board(zone: str) -> Board:
+    return Board(
+        build=lambda row: {
+            "when": shop_date(row.credited_at, zone),
+            "invoice": row.invoice_number,
+            "customer": row.customer_code,
+            "amount": row.amount.render(),
+            "reason": row.reason,
+        },
+        columns=(
+            ("WHEN", "when"),
+            ("BILL", "invoice"),
+            ("ACCOUNT", "customer"),
+            ("AMOUNT", "amount"),
+            ("REASON", "reason"),
+        ),
+        empty="no credit notes in that window",
+    )
 
 
 def register(group: click.Group) -> None:
@@ -177,4 +180,4 @@ def credits_command(
             sys.stdout,
         )
         return
-    emit_board(CREDITS_BOARD, notes, as_json=False)
+    emit_board(_credit_board(runtime.clock.zone), notes, as_json=False)

@@ -8,17 +8,19 @@ voided only while nothing has been paid against it.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from cogwright.domain import invoicing_credits, invoicing_refunds
 from cogwright.domain.base import Service
 from cogwright.domain.invoicing_payments import PaymentReports
-from cogwright.specs.clock import Clock, from_iso, to_iso
+from cogwright.domain.postings import posting_stamp, require_open
+from cogwright.specs.clock import Clock, day_of, from_iso, to_iso
 from cogwright.specs.enums import InvoiceState, PaymentTerms, QuotationState, WorkOrderState
 from cogwright.specs.errors import (
     ConflictError,
     RuleViolationError,
+    ValidationError,
 )
 from cogwright.specs.ids import new_id
 from cogwright.specs.money import Money
@@ -118,12 +120,29 @@ class InvoicingService(PaymentReports, Service):
         self._customers = CustomerRepository(database)
         self._sequences = SequenceRepository(database)
 
+    def close_month(self, month: str, *, actor: str) -> None:
+        """Seal a shop month in the same transaction as its audit entry."""
+        actor = self.require_actor(actor)
+        try:
+            first = date.fromisoformat(month + "-01")
+        except ValueError as error:
+            raise ValidationError("month must be YYYY-MM", month=month) from error
+        if first.isoformat()[:7] != month or first > self.clock.today():
+            raise ValidationError("expected a current or past month in YYYY-MM", month=month)
+        with self.database.transaction():
+            require_open(self.database, first)
+            self.database.execute(
+                "INSERT INTO closed_months(month, closed_at, actor) VALUES (?, ?, ?)",
+                (month, self.stamp(), actor),
+            )
+            self.record(actor=actor, action="month.close", entity="month", entity_id=month)
+
     def invoice(self, work_order_id: str, *, actor: str, note: str = "") -> Invoice:
         """Bill the accepted quotation once the unit has been released."""
         actor = self.require_actor(actor)
         with self.database.transaction():
             order, quotation, customer = self._billable(work_order_id)
-            stamp = self.stamp()
+            stamp = posting_stamp(self.database, self.clock)
             sequence = self._sequences.next("invoice")
             chargeable = quotation.subtotal - quotation.discount - quotation.covered
             invoice = Invoice(
@@ -137,7 +156,7 @@ class InvoicingService(PaymentReports, Service):
                 total=quotation.total,
                 paid=Money.zero(order.currency),
                 issued_at=stamp,
-                due_at=self._due_date(stamp, customer.terms),
+                due_at=self._bill_due(quotation, stamp, customer.terms),
                 note=note,
                 created_at=stamp,
                 updated_at=stamp,
@@ -260,7 +279,14 @@ class InvoicingService(PaymentReports, Service):
             subtotal=quotation.subtotal - quotation.discount - quotation.covered,
             tax=quotation.tax,
             total=quotation.total,
-            due_on=self._due_date(self.stamp(), customer.terms)[:10],
+            due_on=day_of(
+                from_iso(
+                    self._bill_due(
+                        quotation, posting_stamp(self.database, self.clock), customer.terms
+                    )
+                ),
+                self.clock.zone,
+            ).isoformat(),
             credit_limit=customer.credit_limit,
             open_balance=Money(self._invoices.open_balance(customer.id), order.currency),
         )
@@ -279,7 +305,12 @@ class InvoicingService(PaymentReports, Service):
     ) -> list[Invoice]:
         """Invoices newest first, optionally in one state, one account and inside a window."""
         return self._invoices.list(
-            state=state, limit=limit, since=since, until=until, customer_code=customer_code
+            state=state,
+            limit=limit,
+            since=since,
+            until=until,
+            customer_code=customer_code,
+            zone=self.clock.zone,
         )
 
     def invoice_by_number(self, number: str) -> Invoice:
@@ -316,6 +347,12 @@ class InvoicingService(PaymentReports, Service):
             )
 
     # -- internals --------------------------------------------------------
+
+    def _bill_due(self, quotation: Quotation, stamp: str, terms: PaymentTerms) -> str:
+        previous = self._invoices.for_work_order(quotation.work_order_id)
+        if previous and previous.quotation_id == quotation.id and previous.due_at:
+            return previous.due_at
+        return self._due_date(stamp, terms)
 
     def _due_date(self, stamp: str, terms: PaymentTerms) -> str:
         issued = from_iso(stamp)

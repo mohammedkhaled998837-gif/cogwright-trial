@@ -85,6 +85,7 @@ CASH_CUSTOMER_BOARD = Board(
 CASH_SITE_BOARD = Board(
     build=lambda row: {
         "month": row.month,
+        "customer": row.customer_code,
         "site": row.site_code,
         "name": row.site_name,
         "receipts": row.receipts,
@@ -95,6 +96,7 @@ CASH_SITE_BOARD = Board(
     },
     columns=(
         ("MONTH", "month"),
+        ("CUSTOMER", "customer"),
         ("SITE", "site"),
         ("NAME", "name"),
         ("RECEIPTS", "receipts"),

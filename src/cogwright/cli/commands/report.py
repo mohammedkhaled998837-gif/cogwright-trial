@@ -99,9 +99,7 @@ def tax_command(
 ) -> None:
     """Tax invoiced, tax credited back, and the net the shop collected.
 
-    Both sides are about the bills issued in the window: tax charged on them, and tax
-    credited off them, whenever the credit was written. `--by-period` breaks the same
-    figures out month by month, which is how tax is actually filed.
+    Charges and reversals count on the shop days when they were posted.
     """
     with runtime_from(ctx) as runtime:
         reports = runtime.reports()
@@ -123,7 +121,7 @@ def tax_command(
             )
             _emit_tax_periods(periods, as_json)
             return
-        invoiced, credited, net = reports.tax_collected(days=days)
+        invoiced, credited, net = reports.tax_collected(days=days, since=since, until=until)
     if as_json:
         emit_json(
             {

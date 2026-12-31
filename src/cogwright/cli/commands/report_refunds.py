@@ -15,6 +15,7 @@ import click
 from cogwright.cli.main_support import checked_top, runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_money_types_close import RefundReasonQuarter, RefundSiteTotal
+from cogwright.specs.calendar import shop_date
 from cogwright.specs.errors import NoResultError
 from cogwright.specs.money import Money
 
@@ -147,7 +148,7 @@ def refunds_command(
                 per_site = [row for row in per_site if row.refunded.minor >= floor]
             if top is not None:
                 per_site = per_site[: checked_top(top)]
-            _emit_refund_sites(per_site, as_json)
+            _emit_refund_sites(per_site, as_json, runtime.clock.zone)
             return
         if by_customer:
             per_account = reports.refunds_by_customer(since=since, until=until)
@@ -252,7 +253,7 @@ def refunds_command(
             ["WHEN", "INVOICE", "CUSTOMER", "AMOUNT", "REASON", "BY"],
             [
                 [
-                    row.when[:10],
+                    shop_date(row.when, runtime.clock.zone),
                     row.invoice_number,
                     row.customer_code,
                     row.amount.render(),
@@ -285,7 +286,7 @@ def _emit_reason_quarters(rows: list[RefundReasonQuarter], as_json: bool) -> Non
         raise NoResultError("nothing has been refunded")
 
 
-def _emit_refund_sites(rows: list[RefundSiteTotal], as_json: bool) -> None:
+def _emit_refund_sites(rows: list[RefundSiteTotal], as_json: bool, zone: str = "UTC") -> None:
     """One line per site: the account, the address, how many refunds and how much."""
     if as_json:
         emit_json(
@@ -312,7 +313,7 @@ def _emit_refund_sites(rows: list[RefundSiteTotal], as_json: bool) -> None:
                     row.site_name,
                     str(row.refunds),
                     row.refunded.render(),
-                    row.last_refunded_at[:10],
+                    shop_date(row.last_refunded_at, zone),
                 ]
                 for row in rows
             ],

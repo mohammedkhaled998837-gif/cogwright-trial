@@ -9,7 +9,6 @@ import click
 
 from cogwright.cli.main_support import runtime_from
 from cogwright.cli.render import emit_json, emit_table
-from cogwright.specs.clock import to_iso
 from cogwright.specs.money import Money
 
 
@@ -77,7 +76,7 @@ def week_command(ctx: click.Context, days: int, as_json: bool) -> None:
     """
     with runtime_from(ctx) as runtime:
         reports = runtime.reports()
-        start = to_iso(runtime.clock.now() - timedelta(days=days))[:10]
+        start = (runtime.clock.today() - timedelta(days=days)).isoformat()
         taken = reports.cash_by_day(since=start)
         issued = reports.revenue_by_customer(since=start)
         intake = reports.jobs_opened(days=days)

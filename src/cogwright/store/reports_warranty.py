@@ -7,108 +7,85 @@ rather than the jobs: the money is what was absorbed, and the job only says wher
 from __future__ import annotations
 
 from cogwright.store.database import Database
-from cogwright.store.statements import statement
+from cogwright.store.movements import movement_report, projection
 
-_WARRANTY_EXPOSURE_SQL = """
-SELECT substr(issued_at, 1, 7) AS month,
-       count(*) AS quotations,
+_WARRANTY_EXPOSURE_SQL = projection("""
+SELECT month,
+       sum(priced) AS quotations,
        sum(covered_minor) AS covered_minor
-  FROM quotations
- WHERE covered_minor > 0 AND issued_at >= ?
+  FROM pricing
+ WHERE covered_minor <> 0
  GROUP BY month
  ORDER BY month
-"""
+""")
 
-_WARRANTY_BY_SITE_SQL = """
+_WARRANTY_BY_SITE_SQL = projection("""
 SELECT c.code AS customer_code,
        s.code AS site_code,
        s.name AS site_name,
-       count(*) AS quotations,
+       sum(priced) AS quotations,
        sum(q.covered_minor) AS covered_minor
-  FROM quotations q
+  FROM pricing q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN customers c ON c.id = w.customer_id
   JOIN sites s ON s.id = w.site_id
- WHERE q.covered_minor > 0
-   AND q.issued_at >= ?
+ WHERE q.covered_minor <> 0
  GROUP BY s.id
  ORDER BY covered_minor DESC, c.code, s.code
-"""
+""")
 
-_WARRANTY_BY_CUSTOMER_SQL = """
+_WARRANTY_BY_CUSTOMER_SQL = projection("""
 SELECT c.code AS customer_code,
        c.name AS customer_name,
-       count(*) AS quotations,
+       sum(priced) AS quotations,
        sum(q.covered_minor) AS covered_minor
-  FROM quotations q
+  FROM pricing q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN customers c ON c.id = w.customer_id
- WHERE q.covered_minor > 0
-   AND q.issued_at >= ?
+ WHERE q.covered_minor <> 0
  GROUP BY c.id
  ORDER BY covered_minor DESC, c.code
-"""
+""")
 
-_WARRANTY_BY_MODEL_SQL = """
+_WARRANTY_BY_MODEL_SQL = projection("""
 SELECT m.manufacturer AS manufacturer,
        m.model_code AS model_code,
-       count(DISTINCT q.id) AS quotations,
+       sum(priced) AS quotations,
        sum(q.covered_minor) AS covered_minor
-  FROM quotations q
+  FROM pricing q
   JOIN work_orders w ON w.id = q.work_order_id
   JOIN equipment_units u ON u.id = w.unit_id
   JOIN equipment_models m ON m.id = u.model_id
- WHERE q.covered_minor > 0
-   AND q.issued_at >= ?
+ WHERE q.covered_minor <> 0
  GROUP BY m.id
  ORDER BY covered_minor DESC, m.manufacturer, m.model_code
-"""
+""")
 
-_WARRANTY_BY_DEFECT_SQL = """
+_WARRANTY_BY_DEFECT_SQL = projection("""
 SELECT f.defect_code AS defect_code,
-       count(DISTINCT q.id) AS quotations,
+       sum(priced) AS quotations,
        sum(q.covered_minor) AS covered_minor
-  FROM quotations q
-  JOIN intake_findings f ON f.work_order_id = q.work_order_id
- WHERE q.covered_minor > 0
-   AND q.issued_at >= ?
+  FROM pricing q
+  JOIN (SELECT DISTINCT work_order_id,defect_code FROM intake_findings) f
+    ON f.work_order_id = q.work_order_id
+ WHERE q.covered_minor <> 0
  GROUP BY f.defect_code
  ORDER BY covered_minor DESC, f.defect_code
-"""
+""")
 
 
 class WarrantyQueries:
     """Read-only aggregates over the work the shop gave away."""
 
-    warranty_exposure = statement(
-        _WARRANTY_EXPOSURE_SQL,
-        lambda since: (since,),
-        "Work absorbed under warranty or goodwill, by month.",
-    )
+    warranty_exposure = movement_report(_WARRANTY_EXPOSURE_SQL)
 
-    warranty_by_site = statement(
-        _WARRANTY_BY_SITE_SQL,
-        lambda since: (since,),
-        "Work absorbed under warranty or goodwill, per site.",
-    )
+    warranty_by_site = movement_report(_WARRANTY_BY_SITE_SQL)
 
-    warranty_by_customer = statement(
-        _WARRANTY_BY_CUSTOMER_SQL,
-        lambda since: (since,),
-        "Work absorbed under warranty or goodwill, per account.",
-    )
+    warranty_by_customer = movement_report(_WARRANTY_BY_CUSTOMER_SQL)
 
-    warranty_by_model = statement(
-        _WARRANTY_BY_MODEL_SQL,
-        lambda since: (since,),
-        "Covered work per machine model, the most expensive model first.",
-    )
+    warranty_by_model = movement_report(_WARRANTY_BY_MODEL_SQL)
 
-    warranty_by_defect = statement(
-        _WARRANTY_BY_DEFECT_SQL,
-        lambda since: (since,),
-        "Work absorbed under warranty or goodwill, per fault code.",
-    )
+    warranty_by_defect = movement_report(_WARRANTY_BY_DEFECT_SQL)
 
     def __init__(self, database: Database) -> None:
         self._database = database

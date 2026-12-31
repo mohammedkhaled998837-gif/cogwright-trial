@@ -22,14 +22,29 @@ class MoneyRows:
     _database: Database
 
     def add_payment(
-        self, *, payment_id: str, invoice_id: str, amount: Money, actor: str, paid_at: str
+        self,
+        *,
+        payment_id: str,
+        invoice_id: str,
+        amount: Money,
+        actor: str,
+        paid_at: str,
+        original_invoice_id: str | None = None,
     ) -> None:
         """Record one payment against an invoice, as its own row."""
         try:
             self._database.execute(
                 "INSERT INTO invoice_payments (id, invoice_id, currency, amount_minor, actor, "
-                "paid_at) VALUES (?, ?, ?, ?, ?, ?)",
-                (payment_id, invoice_id, amount.currency, amount.minor, actor, paid_at),
+                "paid_at, original_invoice_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (
+                    payment_id,
+                    invoice_id,
+                    amount.currency,
+                    amount.minor,
+                    actor,
+                    paid_at,
+                    original_invoice_id,
+                ),
             )
         except StorageError as failure:
             raise as_domain_error(

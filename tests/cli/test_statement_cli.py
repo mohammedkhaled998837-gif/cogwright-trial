@@ -94,12 +94,12 @@ def test_a_statement_says_what_was_written_off_and_what_came_back(
     statement = _json(capsys)
     assert statement["write_offs"] == 1
     assert statement["recoveries"] == 1
-    assert statement["given_up"]["rendered"] == "46.53"
+    assert statement["given_up"]["rendered"] == "51.53"
     assert statement["came_back"]["rendered"] == "5.00"
 
     assert invoke(["customer", "statement", "ACME"]) == 0
     text = capsys.readouterr().out
-    assert "written off 46.53 on 1 bill(s)" in text
+    assert "written off 51.53 on 1 bill(s)" in text
     assert "recovered 5.00 on 1" in text
 
 

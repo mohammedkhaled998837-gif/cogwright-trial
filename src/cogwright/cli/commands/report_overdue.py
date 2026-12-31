@@ -13,7 +13,7 @@ from cogwright.domain.report_money_types_chase import (
     OverdueSite,
     OverdueStep,
 )
-from cogwright.specs.calendar import as_of_moment
+from cogwright.specs.calendar import report_cutoff, shop_date
 from cogwright.specs.errors import NoResultError, UsageError
 from cogwright.specs.money import Money
 
@@ -69,10 +69,10 @@ def overdue_command(
     as_json: bool,
 ) -> None:
     """Invoices past their due date with money still owed; `--by-customer` names who to ring."""
-    as_of = as_of_moment(as_of_text)
     if sum((by_customer, by_site, by_step)) > 1:
         raise UsageError("pick one: --by-customer, --by-site or --by-step")
     with runtime_from(ctx) as runtime:
+        as_of = report_cutoff(as_of_text, runtime.clock.zone)
         reports = runtime.reports()
         if by_site:
             sites = reports.overdue_by_site(as_of=as_of)
@@ -81,7 +81,7 @@ def overdue_command(
                 sites = [row for row in sites if row.due.minor >= floor]
             if top is not None:
                 sites = sites[: checked_top(top)]
-            _emit_overdue_sites(sites, as_json)
+            _emit_overdue_sites(sites, as_json, runtime.clock.zone)
             return
         if by_step:
             _emit_overdue_steps(reports.overdue_by_step(as_of=as_of), as_json)
@@ -93,7 +93,7 @@ def overdue_command(
                 customers = [row for row in customers if row.due.minor >= floor]
             if top is not None:
                 customers = customers[: checked_top(top)]
-            _emit_overdue_customers(customers, as_json)
+            _emit_overdue_customers(customers, as_json, runtime.clock.zone)
             return
         rows = reports.overdue_invoices(as_of=as_of)
         if min_amount is not None:
@@ -139,7 +139,7 @@ def _emit_overdue_steps(rows: list[OverdueStep], as_json: bool) -> None:
         raise NoResultError("nothing is overdue")
 
 
-def _emit_overdue_sites(rows: list[OverdueSite], as_json: bool) -> None:
+def _emit_overdue_sites(rows: list[OverdueSite], as_json: bool, zone: str = "UTC") -> None:
     """One line per site: the account, the address, how many bills and how much is late.
 
     The oldest due date is printed in full because it decides whether the call is a reminder
@@ -170,7 +170,7 @@ def _emit_overdue_sites(rows: list[OverdueSite], as_json: bool) -> None:
                     row.site_name,
                     str(row.invoices),
                     row.due.render(),
-                    row.oldest_due_at[:10],
+                    shop_date(row.oldest_due_at, zone),
                 ]
                 for row in rows
             ],
@@ -180,7 +180,7 @@ def _emit_overdue_sites(rows: list[OverdueSite], as_json: bool) -> None:
         raise NoResultError("nothing is overdue")
 
 
-def _emit_overdue_customers(rows: list[OverdueCustomer], as_json: bool) -> None:
+def _emit_overdue_customers(rows: list[OverdueCustomer], as_json: bool, zone: str = "UTC") -> None:
     """One line per account: how many bills are late, how much they come to, and since when.
 
     The oldest due date is printed in full because "how long has this been going on" is the
@@ -209,7 +209,7 @@ def _emit_overdue_customers(rows: list[OverdueCustomer], as_json: bool) -> None:
                     row.customer_name,
                     str(row.invoices),
                     row.due.render(),
-                    row.oldest_due_at[:10],
+                    shop_date(row.oldest_due_at, zone),
                 ]
                 for row in rows
             ],

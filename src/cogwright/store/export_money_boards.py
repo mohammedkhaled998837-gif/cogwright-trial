@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from cogwright.store.movements import projection
+
 MONEY_QUERIES: dict[str, str] = {
     "wip-customers": """
         SELECT c.code AS customer_code, c.name AS customer_name,
@@ -28,67 +30,57 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY c.id
          ORDER BY sum(q.total_minor) DESC, c.code
     """,
-    "aging": """
+    "aging": projection("""
         SELECT c.code AS customer_code,
                c.name AS customer_name,
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) <= 0
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age <= 0
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS current,
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 0
-                                                 AND julianday('now') - julianday(b.due_at) <= 30
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 0
+                                                 AND age <= 30
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "1_30",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 30
-                                                 AND julianday('now') - julianday(b.due_at) <= 60
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 30
+                                                 AND age <= 60
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "31_60",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 60
-                                                 AND julianday('now') - julianday(b.due_at) <= 90
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 60
+                                                 AND age <= 90
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "61_90",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 90
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 90
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "90_plus",
-               printf('%.2f', coalesce(sum(b.outstanding_minor), 0) / 100.0) AS total,
+               render_money(coalesce(sum(b.outstanding_minor), 0), c.currency) AS total,
                max(b.due_at) AS due_at
-          FROM invoice_balances b
+          FROM (SELECT *, julianday(:today) - julianday(shop_day(due_at,:zone)) AS age
+                  FROM balances WHERE (:since IS NULL OR due_at >= :since)
+                    AND (:until IS NULL OR due_at < :until)) b
           JOIN customers c ON c.id = b.customer_id
-         WHERE b.state IN ('issued', 'part_paid') AND b.outstanding_minor > 0
+         WHERE b.outstanding_minor > 0
          GROUP BY c.id
          ORDER BY sum(b.outstanding_minor) DESC, c.code
-    """,
-    "job-margin": """
-        WITH lines AS (
-            SELECT w.number, w.state, c.code AS customer_code,
-                   coalesce((SELECT sum(l.hours_hundredths * l.rate_minor + 50) / 100
-                               FROM work_order_labour l WHERE l.work_order_id = w.id), 0)
-                       AS labour_minor,
-                   coalesce((SELECT sum(p.quantity * p.unit_price_minor)
-                               FROM work_order_parts p WHERE p.work_order_id = w.id), 0)
-                       AS parts_minor,
-                   coalesce((SELECT sum(p.quantity * p.unit_cost_minor)
-                               FROM work_order_parts p WHERE p.work_order_id = w.id), 0)
-                       AS parts_cost_minor
-              FROM work_orders w
-              JOIN customers c ON c.id = w.customer_id
-        )
-        SELECT number AS work_order, state, customer_code,
-               printf('%.2f', labour_minor / 100.0) AS labour,
-               printf('%.2f', parts_minor / 100.0) AS parts,
-               printf('%.2f', parts_cost_minor / 100.0) AS parts_cost,
-               printf('%.2f', (labour_minor + parts_minor - parts_cost_minor) / 100.0) AS margin
-          FROM lines
-         ORDER BY number
-    """,
-    "chases": """
-        SELECT substr(c.chased_at, 1, 7) AS month,
+    """),
+    "job-margin": projection("""
+        SELECT w.number AS work_order,w.state,c.code AS customer_code,
+               render_money(sum(j.labour_minor),w.currency) AS labour,
+               render_money(sum(j.parts_minor),w.currency) AS parts,
+               render_money(sum(j.parts_cost_minor),w.currency) AS parts_cost,
+               render_money(sum(j.labour_minor+j.parts_minor-j.parts_cost_minor),w.currency)
+                    AS margin
+          FROM jobs j JOIN work_orders w ON w.id=j.work_order_id
+          JOIN customers c ON c.id=w.customer_id GROUP BY w.id ORDER BY w.number
+    """),
+    "chases": projection("""
+        SELECT substr(shop_day(c.chased_at,:zone), 1, 7) AS month,
                count(*) AS notices,
                count(DISTINCT c.invoice_id) AS invoices,
-               printf('%.2f', sum(c.outstanding_minor) / 100.0) AS chased
+               render_money(sum(c.outstanding_minor), c.currency) AS chased
           FROM invoice_chases c
+         WHERE (:since IS NULL OR c.chased_at>=:since) AND (:until IS NULL OR c.chased_at<:until)
          GROUP BY month
          ORDER BY month
-    """,
+    """),
     "quotes-open": """
         SELECT w.number AS work_order,
                q.revision AS revision,
@@ -126,51 +118,41 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY m.id
          ORDER BY monitored DESC, m.manufacturer, m.model_code
     """,
-    "labour-technicians": """
+    "labour-technicians": projection("""
         SELECT l.technician AS technician,
-               count(*) AS lines,
+               count(DISTINCT l.id) AS lines,
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours,
-               printf('%.2f', sum((l.hours_hundredths * l.rate_minor + 50) / 100) / 100.0) AS value
-          FROM work_order_labour l
-         GROUP BY l.technician
+               render_money(sum(l.value_minor), l.currency) AS value
+          FROM labour l
+         GROUP BY l.technician, l.currency
          ORDER BY sum(l.hours_hundredths) DESC, l.technician
-    """,
-    "tax-sites": """
-        SELECT c.code AS customer,
-               s.code AS site,
-               s.name AS name,
-               count(i.id) AS bills,
-               printf('%.2f', sum(i.tax_minor) / 100.0) AS charged
-          FROM invoices i
-          JOIN work_orders w ON w.id = i.work_order_id
-          JOIN sites s ON s.id = w.site_id
-          JOIN customers c ON c.id = s.customer_id
-         WHERE i.state <> 'void'
-         GROUP BY s.id
-         ORDER BY sum(i.tax_minor) DESC, c.code, s.code
-    """,
-    "close-years": """
-        SELECT substr(i.issued_at, 1, 4) AS year,
-               count(*) AS bills,
-               printf('%.2f', sum(i.total_minor) / 100.0) AS invoiced
-          FROM invoices i
-         WHERE i.state <> 'void' AND i.issued_at IS NOT NULL
-         GROUP BY year
+    """),
+    "tax-sites": projection("""
+        SELECT c.code AS customer, s.code AS site, s.name AS name,
+               count(*) AS bills, render_money(sum(tax), m.currency) AS charged
+          FROM movements m JOIN customers c ON c.id = m.customer_id
+          JOIN sites s ON s.id = m.site_id WHERE kind = 'invoice'
+         GROUP BY s.id ORDER BY sum(tax) DESC, c.code, s.code
+    """),
+    "close-years": projection("""
+        SELECT substr(period,1,4) AS year, sum(kind = 'invoice') AS bills,
+               render_money(sum(billed), currency) AS invoiced
+          FROM movements WHERE NOT cancelled_same_day GROUP BY year, currency
          ORDER BY year
-    """,
-    "warranty-models": """
+    """),
+    "warranty-models": projection("""
         SELECT m.manufacturer AS manufacturer,
                m.model_code AS model_code,
-               count(DISTINCT q.id) AS quotations,
-               printf('%.2f', sum(q.covered_minor) / 100.0) AS covered
-          FROM quotations q
+               sum(q.priced) AS quotations,
+               render_money(sum(q.covered_minor), q.currency) AS covered
+          FROM pricing q
           JOIN work_orders w ON w.id = q.work_order_id
           JOIN equipment_units u ON u.id = w.unit_id
           JOIN equipment_models m ON m.id = u.model_id
-         WHERE q.covered_minor > 0
-         GROUP BY m.id
+         WHERE q.covered_minor <> 0
+         GROUP BY m.id, q.currency
          ORDER BY sum(q.covered_minor) DESC, m.manufacturer, m.model_code
-    """,
+    """),
     "maintenance-models": """
         SELECT m.manufacturer AS manufacturer,
                m.model_code AS model_code,
@@ -202,15 +184,15 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY s.id
          ORDER BY jobs DESC, c.code, s.code
     """,
-    "labour-rate-classes": """
+    "labour-rate-classes": projection("""
         SELECT l.rate_class AS rate_class,
-               count(*) AS lines,
+               count(DISTINCT l.id) AS lines,
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours,
-               printf('%.2f', sum((l.hours_hundredths * l.rate_minor + 50) / 100) / 100.0) AS value
-          FROM work_order_labour l
-         GROUP BY l.rate_class
+               render_money(sum(l.value_minor), l.currency) AS value
+          FROM labour l
+         GROUP BY l.rate_class, l.currency
          ORDER BY sum(l.hours_hundredths) DESC, l.rate_class
-    """,
+    """),
     "wip-technicians": """
         SELECT l.technician AS technician,
                count(DISTINCT w.id) AS jobs,
@@ -223,103 +205,50 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY l.technician
          ORDER BY jobs DESC, l.technician
     """,
-    "collection-months": """
-        SELECT substr(issued_at, 1, 7) AS month,
+    "collection-months": projection("""
+        SELECT substr(shop_day(first_paid_at,:zone),1,7) AS month,
                count(*) AS paid_invoices,
                printf('%.2f', avg(julianday(first_paid_at) - julianday(issued_at))) AS average_days,
                printf('%.2f', max(julianday(first_paid_at) - julianday(issued_at))) AS worst_days
-          FROM (
-                SELECT i.issued_at AS issued_at,
-                       (SELECT min(p.paid_at)
-                          FROM invoice_payments p
-                         WHERE p.invoice_id = i.id) AS first_paid_at
-                  FROM invoices i
-               )
-         WHERE first_paid_at IS NOT NULL
-         GROUP BY month
-         ORDER BY month
-    """,
-    "revenue": """
-        SELECT substr(i.issued_at, 1, 7) AS month,
-               i.currency,
-               count(*) AS invoices,
-               printf('%.2f', sum(i.total_minor) / 100.0) AS invoiced,
-               printf('%.2f', sum(i.tax_minor) / 100.0) AS tax,
-               printf('%.2f', (sum(i.total_minor) - sum(i.tax_minor)) / 100.0) AS before_tax
-          FROM invoices i
-         WHERE i.state <> 'void' AND i.issued_at IS NOT NULL
-         GROUP BY month, i.currency
-         ORDER BY month, i.currency
-    """,
-    "cash": """
-        WITH taken AS (
-            SELECT substr(p.paid_at, 1, 7) AS month, p.currency,
-                   count(*) AS receipts, sum(p.amount_minor) AS received_minor
-              FROM invoice_payments p
-             GROUP BY month, p.currency
-        ), returned AS (
-            SELECT substr(f.refunded_at, 1, 7) AS month, f.currency,
-                   count(*) AS refunds, sum(f.amount_minor) AS refunded_minor
-              FROM invoice_refunds f
-             GROUP BY month, f.currency
-        ), months AS (
-            SELECT month, currency FROM taken
-            UNION
-            SELECT month, currency FROM returned
+          FROM first_payments GROUP BY month ORDER BY month
+    """),
+    "revenue": projection("""
+        SELECT period AS month, currency, sum(kind = 'invoice') AS invoices,
+               render_money(sum(billed), currency) AS invoiced,
+               render_money(sum(tax), currency) AS tax,
+               render_money(sum(billed - tax), currency) AS before_tax
+          FROM movements WHERE kind IN ('invoice','credit','void') AND NOT cancelled_same_day
+         GROUP BY period, currency ORDER BY period, currency
+    """),
+    "cash": projection("""
+        SELECT period AS month, currency, sum(kind = 'payment') AS receipts,
+               render_money(sum(max(cash,0)), currency) AS received,
+               sum(kind = 'refund') AS refunds,
+               render_money(sum(max(-cash,0)), currency) AS refunded,
+               render_money(sum(cash), currency) AS net
+          FROM movements WHERE cash <> 0
+         GROUP BY month, currency ORDER BY month, currency
+    """),
+    "book": projection("""
+        , debts AS (
+            SELECT customer_id, count(*) AS invoices, sum(outstanding_minor) AS outstanding
+              FROM balances WHERE outstanding_minor>0 GROUP BY customer_id
+        ), losses AS (
+            SELECT customer_id, sum(kind='write-off') AS write_offs, sum(max(loss,0)) AS lost,
+                   sum(kind='recovery') AS recoveries, sum(max(-loss,0)) AS returned
+              FROM movements WHERE loss<>0 GROUP BY customer_id
         )
-        SELECT m.month,
-               m.currency,
-               coalesce(t.receipts, 0) AS receipts,
-               printf('%.2f', coalesce(t.received_minor, 0) / 100.0) AS received,
-               coalesce(r.refunds, 0) AS refunds,
-               printf('%.2f', coalesce(r.refunded_minor, 0) / 100.0) AS refunded,
-               printf('%.2f',
-                      (coalesce(t.received_minor, 0) - coalesce(r.refunded_minor, 0)) / 100.0)
-                   AS net
-          FROM months m
-          LEFT JOIN taken t ON t.month = m.month AND t.currency = m.currency
-          LEFT JOIN returned r ON r.month = m.month AND r.currency = m.currency
-         ORDER BY m.month, m.currency
-    """,
-    "book": """
-        SELECT c.code AS customer_code,
-               (SELECT count(*) FROM invoice_balances b
-                 WHERE b.customer_id = c.id AND b.state IN ('issued', 'part_paid')
-                   AND b.outstanding_minor > 0) AS invoices,
-               printf('%.2f', coalesce((SELECT sum(b.outstanding_minor) FROM invoice_balances b
-                                         WHERE b.customer_id = c.id
-                                           AND b.state IN ('issued', 'part_paid')
-                                           AND b.outstanding_minor > 0), 0) / 100.0)
-                   AS outstanding,
-               (SELECT count(*) FROM invoice_write_offs x
-                  JOIN invoices i ON i.id = x.invoice_id
-                  JOIN work_orders w ON w.id = i.work_order_id
-                 WHERE w.customer_id = c.id) AS write_offs,
-               printf('%.2f', coalesce((SELECT sum(x.amount_minor) FROM invoice_write_offs x
-                                         JOIN invoices i ON i.id = x.invoice_id
-                                         JOIN work_orders w ON w.id = i.work_order_id
-                                        WHERE w.customer_id = c.id), 0) / 100.0) AS written_off,
-               (SELECT count(*) FROM invoice_recoveries r
-                  JOIN invoices i ON i.id = r.invoice_id
-                  JOIN work_orders w ON w.id = i.work_order_id
-                 WHERE w.customer_id = c.id) AS recoveries,
-               printf('%.2f', coalesce((SELECT sum(r.amount_minor) FROM invoice_recoveries r
-                                         JOIN invoices i ON i.id = r.invoice_id
-                                         JOIN work_orders w ON w.id = i.work_order_id
-                                        WHERE w.customer_id = c.id), 0) / 100.0) AS recovered,
-               printf('%.2f', (
-                   coalesce((SELECT sum(x.amount_minor) FROM invoice_write_offs x
-                              JOIN invoices i ON i.id = x.invoice_id
-                              JOIN work_orders w ON w.id = i.work_order_id
-                             WHERE w.customer_id = c.id), 0)
-                   - coalesce((SELECT sum(r.amount_minor) FROM invoice_recoveries r
-                                JOIN invoices i ON i.id = r.invoice_id
-                                JOIN work_orders w ON w.id = i.work_order_id
-                               WHERE w.customer_id = c.id), 0)
-               ) / 100.0) AS net
-          FROM customers c
-         ORDER BY c.code
-    """,
+        SELECT c.code AS customer_code, coalesce(d.invoices,0) AS invoices,
+               render_money(coalesce(d.outstanding,0), c.currency) AS outstanding,
+               coalesce(l.write_offs,0) AS write_offs,
+               render_money(coalesce(l.lost,0), c.currency) AS written_off,
+               coalesce(l.recoveries,0) AS recoveries,
+               render_money(coalesce(l.returned,0), c.currency) AS recovered,
+               render_money(coalesce(l.lost-l.returned,0), c.currency) AS net
+          FROM customers c LEFT JOIN debts d ON d.customer_id=c.id
+          LEFT JOIN losses l ON l.customer_id=c.id
+         WHERE :until IS NULL OR c.created_at<:until ORDER BY c.code
+    """),
     "sites": """
         SELECT s.id, c.code AS customer_code, s.code, s.name, s.city, s.country, s.timezone
           FROM sites s JOIN customers c ON c.id = s.customer_id
@@ -344,22 +273,21 @@ MONEY_QUERIES: dict[str, str] = {
           JOIN equipment_units u ON u.id = w.unit_id
          ORDER BY w.opened_at DESC, w.number DESC
     """,
-    "invoices": """
+    "invoices": projection("""
         SELECT i.number, i.state, c.code AS customer_code, w.number AS work_order,
-               printf('%.2f', i.subtotal_minor / 100.0) AS subtotal,
-               printf('%.2f', i.tax_minor / 100.0) AS tax,
-               printf('%.2f', i.total_minor / 100.0) AS total,
-               printf('%.2f', i.paid_minor / 100.0) AS paid,
-               printf('%.2f', i.credited_minor / 100.0) AS credited,
-               printf('%.2f', i.written_off_minor / 100.0) AS written_off,
-               printf('%.2f', (i.total_minor - i.paid_minor - i.credited_minor
-                               - i.written_off_minor) / 100.0) AS outstanding,
+               render_money(i.subtotal_minor, i.currency) AS subtotal,
+               render_money(i.tax_minor, i.currency) AS tax,
+               render_money(i.total_minor, i.currency) AS total,
+               render_money(i.paid_minor, i.currency) AS paid,
+               render_money(i.credited_minor, i.currency) AS credited,
+               render_money(i.written_off_minor, i.currency) AS written_off,
+               render_money(i.outstanding_minor, i.currency) AS outstanding,
                coalesce(i.issued_at, '') AS issued_at, coalesce(i.due_at, '') AS due_at
-          FROM invoices i
+          FROM documents i
           JOIN work_orders w ON w.id = i.work_order_id
           JOIN customers c ON c.id = w.customer_id
          ORDER BY i.issued_at DESC, i.number DESC
-    """,
+    """),
     "quotations": """
         SELECT w.number AS work_order, q.revision, q.state, c.code AS customer_code,
                printf('%.2f', q.labour_minor / 100.0) AS labour,
@@ -458,16 +386,16 @@ MONEY_QUERIES: dict[str, str] = {
                   c.code,
                   s.code
     """,
-    "labour-months": """
+    "labour-months": projection("""
         SELECT substr(l.performed_on, 1, 7) AS month,
-               count(*) AS lines,
+               count(DISTINCT l.id) AS lines,
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours,
-               printf('%.2f', sum((l.hours_hundredths * l.rate_minor + 50) / 100) / 100.0)
+               render_money(sum(l.value_minor), l.currency)
                    AS value
-          FROM work_order_labour l
-         GROUP BY month
+          FROM labour l
+         GROUP BY month, l.currency
          ORDER BY month DESC
-    """,
+    """),
     "repeat-fault-codes": """
         WITH findings AS (
             SELECT f.defect_code AS defect_code,
@@ -552,23 +480,16 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY p.id
          ORDER BY sum(op.quantity * op.unit_price_minor) DESC, p.sku
     """,
-    "site-money": """
-        SELECT c.code AS customer,
-               s.code AS site,
-               s.name AS name,
-               count(DISTINCT i.id) AS bills,
-               printf('%.2f', coalesce(sum(i.total_minor), 0) / 100.0) AS invoiced,
-               printf('%.2f', coalesce(sum(i.paid_minor), 0) / 100.0) AS paid,
-               printf('%.2f', coalesce(sum(i.total_minor - i.paid_minor - i.credited_minor
-                                           - i.written_off_minor), 0) / 100.0) AS outstanding
-          FROM invoices i
-          JOIN work_orders w ON w.id = i.work_order_id
-          JOIN sites s ON s.id = w.site_id
-          JOIN customers c ON c.id = s.customer_id
-         WHERE i.state <> 'void'
-         GROUP BY s.id
-         ORDER BY sum(i.total_minor) DESC, c.code, s.code
-    """,
+    "site-money": projection("""
+        SELECT c.code AS customer, s.code AS site, s.name AS name,
+               sum(kind = 'invoice') AS bills,
+               render_money(sum(billed), m.currency) AS invoiced,
+               render_money(sum(cash), m.currency) AS paid,
+               render_money(sum(delta), m.currency) AS outstanding
+          FROM movements m JOIN customers c ON c.id = m.customer_id
+          JOIN sites s ON s.id = m.site_id WHERE NOT cancelled_same_day
+         GROUP BY s.id ORDER BY sum(billed) DESC, c.code, s.code
+    """),
     "repeat-fault-units": """
         WITH findings AS (
             SELECT f.defect_code AS defect_code,
@@ -615,38 +536,36 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY r.kind
          ORDER BY count(*) DESC, r.kind
     """,
-    "quote-months": """
-        SELECT substr(q.issued_at, 1, 7) AS month,
-               count(*) AS quotations,
-               printf('%.2f', sum(q.labour_minor) / 100.0) AS labour,
-               printf('%.2f', sum(q.parts_minor) / 100.0) AS parts,
-               printf('%.2f', sum(q.total_minor) / 100.0) AS total
-          FROM quotations q
-         WHERE q.issued_at IS NOT NULL
-         GROUP BY month
+    "quote-months": projection("""
+        SELECT q.month,
+               sum(q.priced) AS quotations,
+               render_money(sum(q.labour_minor), q.currency) AS labour,
+               render_money(sum(q.parts_minor), q.currency) AS parts,
+               render_money(sum(q.total_minor), q.currency) AS total
+          FROM pricing q
+         WHERE q.priced <> 0
+         GROUP BY month, q.currency
          ORDER BY month DESC
-    """,
-    "invoice-months": """
-        SELECT substr(i.issued_at, 1, 7) AS month,
-               count(*) AS bills,
-               printf('%.2f', sum(i.total_minor) / 100.0) AS invoiced,
-               printf('%.2f', sum(i.tax_minor) / 100.0) AS tax,
-               printf('%.2f', sum(i.paid_minor) / 100.0) AS paid
-          FROM invoices i
-         WHERE i.state <> 'void' AND i.issued_at IS NOT NULL
-         GROUP BY month
-         ORDER BY month DESC
-    """,
-    "labour-days": """
+    """),
+    "invoice-months": projection("""
+        SELECT period AS month, sum(kind = 'invoice') AS bills,
+               render_money(sum(billed), currency) AS invoiced,
+               render_money(sum(tax), currency) AS tax,
+               render_money(sum(cash), currency) AS paid
+          FROM movements WHERE NOT cancelled_same_day AND loss = 0
+         GROUP BY period, currency
+         ORDER BY period DESC
+    """),
+    "labour-days": projection("""
         SELECT substr(l.performed_on, 1, 10) AS day,
-               count(*) AS lines,
+               count(DISTINCT l.id) AS lines,
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours,
-               printf('%.2f', sum((l.hours_hundredths * l.rate_minor + 50) / 100) / 100.0)
+               render_money(sum(l.value_minor), l.currency)
                    AS value
-          FROM work_order_labour l
-         GROUP BY day
+          FROM labour l
+         GROUP BY day, l.currency
          ORDER BY day DESC
-    """,
+    """),
     "tool-usage": """
         SELECT t.serial AS serial,
                t.name AS name,
@@ -658,53 +577,50 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY t.id
          ORDER BY count(r.id) DESC, t.serial
     """,
-    "aging-sites": """
+    "aging-sites": projection("""
         SELECT c.code AS customer,
                s.code AS site,
                s.name AS name,
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) <= 0
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age <= 0
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS current,
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 0
-                                                 AND julianday('now') - julianday(b.due_at) <= 30
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 0
+                                                 AND age <= 30
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "1_30",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 30
-                                                 AND julianday('now') - julianday(b.due_at) <= 60
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 30
+                                                 AND age <= 60
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "31_60",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 60
-                                                 AND julianday('now') - julianday(b.due_at) <= 90
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 60
+                                                 AND age <= 90
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "61_90",
-               printf('%.2f', coalesce(sum(CASE WHEN julianday('now') - julianday(b.due_at) > 90
-                                                THEN b.outstanding_minor END), 0) / 100.0)
+               render_money(coalesce(sum(CASE WHEN age > 90
+                                                THEN b.outstanding_minor END), 0), c.currency)
                    AS "90_plus",
-               printf('%.2f', coalesce(sum(b.outstanding_minor), 0) / 100.0) AS total
-          FROM invoice_balances b
-          JOIN work_orders w ON w.id = b.work_order_id
-          JOIN sites s ON s.id = w.site_id
+               render_money(coalesce(sum(b.outstanding_minor), 0), c.currency) AS total
+          FROM (SELECT *, julianday(:today) - julianday(shop_day(due_at,:zone)) AS age
+                  FROM balances WHERE (:since IS NULL OR due_at >= :since)
+                    AND (:until IS NULL OR due_at < :until)) b
+          JOIN sites s ON s.id = b.site_id
           JOIN customers c ON c.id = b.customer_id
-         WHERE b.state IN ('issued', 'part_paid') AND b.outstanding_minor > 0
+         WHERE b.outstanding_minor > 0
          GROUP BY s.id
          ORDER BY sum(b.outstanding_minor) DESC, c.code, s.code
-    """,
-    "credit-months": """
-        SELECT substr(c.credited_at, 1, 7) AS month,
-               count(*) AS notes,
-               printf('%.2f', sum(c.amount_minor) / 100.0) AS credited
-          FROM credit_notes c
-         GROUP BY month
-         ORDER BY month DESC
-    """,
-    "refund-months": """
-        SELECT substr(r.refunded_at, 1, 7) AS month,
-               count(*) AS refunds,
-               printf('%.2f', sum(r.amount_minor) / 100.0) AS refunded
-          FROM invoice_refunds r
-         GROUP BY month
-         ORDER BY month DESC
-    """,
+    """),
+    "credit-months": projection("""
+        SELECT period AS month, currency, count(*) AS notes,
+               render_money(sum(amount_minor), currency) AS credited
+          FROM movements WHERE kind = 'credit'
+         GROUP BY period, currency ORDER BY period, currency
+    """),
+    "refund-months": projection("""
+        SELECT period AS month, currency, count(*) AS refunds,
+               render_money(sum(amount_minor), currency) AS refunded
+          FROM movements WHERE kind = 'refund'
+         GROUP BY period, currency ORDER BY period, currency
+    """),
     "write-off-reasons": """
         SELECT w.reason AS reason,
                count(*) AS write_offs,
@@ -723,29 +639,26 @@ MONEY_QUERIES: dict[str, str] = {
          GROUP BY q.state
          ORDER BY sum(q.total_minor) DESC, q.state
     """,
-    "technician-months": """
+    "technician-months": projection("""
         SELECT substr(l.performed_on, 1, 7) AS month,
                l.technician AS technician,
                printf('%.2f', sum(l.hours_hundredths) / 100.0) AS hours,
-               printf('%.2f', sum((l.hours_hundredths * l.rate_minor + 50) / 100) / 100.0)
+               render_money(sum(l.value_minor), l.currency)
                    AS value
-          FROM work_order_labour l
-         GROUP BY month, l.technician
+          FROM labour l
+         GROUP BY month, l.technician, l.currency
          ORDER BY month DESC, sum(l.hours_hundredths) DESC, l.technician
-    """,
-    "site-work": """
-        SELECT c.code AS customer,
-               s.code AS site,
-               s.name AS name,
-               count(*) AS jobs,
-               sum(CASE WHEN w.state IN ('released', 'invoiced', 'closed') THEN 0 ELSE 1 END)
-                   AS open_jobs,
-               printf('%.2f', coalesce(sum(i.total_minor), 0) / 100.0) AS invoiced
-          FROM work_orders w
-          JOIN sites s ON s.id = w.site_id
-          JOIN customers c ON c.id = w.customer_id
-          LEFT JOIN invoices i ON i.work_order_id = w.id AND i.state <> 'void'
-         GROUP BY s.id
-         ORDER BY sum(i.total_minor) DESC, count(*) DESC, c.code, s.code
-    """,
+    """),
+    "site-work": projection("""
+        , charges AS (
+            SELECT work_order_id,sum(billed) AS total FROM movements GROUP BY work_order_id
+        )
+        SELECT c.code AS customer,s.code AS site,s.name AS name,count(*) AS jobs,
+               sum(w.state NOT IN ('released','invoiced','closed','cancelled')) AS open_jobs,
+               render_money(coalesce(sum(i.total),0),c.currency) AS invoiced
+          FROM work_orders w JOIN sites s ON s.id=w.site_id
+          JOIN customers c ON c.id=w.customer_id
+          LEFT JOIN charges i ON i.work_order_id=w.id
+         GROUP BY s.id ORDER BY sum(i.total) DESC,count(*) DESC,c.code,s.code
+    """),
 }

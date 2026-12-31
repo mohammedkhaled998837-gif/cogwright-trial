@@ -155,7 +155,7 @@ def close_command(
         if by_month:
             _emit_close_months(reports, since=since, until=until, as_json=as_json)
             return
-        issued = reports.revenue_by_customer(since=since, until=until)
+        issued = reports.revenue_by_customer(days=None, since=since, until=until)
         cash = reports.cash_by_month(since=since, until=until)
         tax = reports.tax_by_customer(since=since, until=until)
         given_up = reports.write_offs_by_month(since=since, until=until)
@@ -252,17 +252,27 @@ def _emit_close_customers(
     is a fact about the period it was paid in.
     """
     billed = {
-        row.customer_code: row for row in reports.revenue_by_customer(since=since, until=until)
+        row.customer_code: row
+        for row in reports.revenue_by_customer(days=None, since=since, until=until)
     }
     book = {row.customer_code: row for row in reports.book_by_customer(since=since, until=until)}
-    codes = sorted(set(billed) | set(book))
+    received: dict[str, int] = {}
+    refunded: dict[str, int] = {}
+    for row in reports.cash_by_customer(since=since, until=until):
+        code = row.customer_code
+        received[code] = received.get(code, 0) + row.received.minor
+        refunded[code] = refunded.get(code, 0) + row.refunded.minor
+    codes = sorted(set(billed) | set(book) | set(received))
+    zero = Money.zero(reports.currency)
     rows = [
         {
             "customer": code,
             "invoices": billed[code].invoices if code in billed else 0,
-            "invoiced": (billed[code].invoiced if code in billed else Money(0, "USD")).render(),
-            "written_off": (book[code].written_off if code in book else Money(0, "USD")).render(),
-            "recovered": (book[code].recovered if code in book else Money(0, "USD")).render(),
+            "invoiced": (billed[code].invoiced if code in billed else zero).render(),
+            "received": Money(received.get(code, 0), reports.currency).render(),
+            "refunded": Money(refunded.get(code, 0), reports.currency).render(),
+            "written_off": (book[code].written_off if code in book else zero).render(),
+            "recovered": (book[code].recovered if code in book else zero).render(),
         }
         for code in codes
     ]
@@ -270,12 +280,14 @@ def _emit_close_customers(
         emit_json(rows, sys.stdout)
     elif rows:
         emit_table(
-            ["CUSTOMER", "BILLS", "INVOICED", "WRITTEN OFF", "RECOVERED"],
+            ["CUSTOMER", "BILLS", "INVOICED", "RECEIVED", "REFUNDED", "WRITTEN OFF", "RECOVERED"],
             [
                 [
-                    row["customer"],
+                    str(row["customer"]),
                     str(row["invoices"]),
                     str(row["invoiced"]),
+                    str(row["received"]),
+                    str(row["refunded"]),
                     str(row["written_off"]),
                     str(row["recovered"]),
                 ]

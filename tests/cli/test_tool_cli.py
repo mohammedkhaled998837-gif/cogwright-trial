@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from tests.desk_day import desk_now
 
 from cogwright.cli.main import invoke
 
@@ -237,9 +238,9 @@ def test_calibration_due_lists_the_instruments_about_to_lapse(
     _json(capsys)
     # The command runs on the system clock, so the date is computed from today: a
     # calibration eleven and a half months old lapses inside the next thirty days.
-    from datetime import datetime, timedelta, timezone
+    from datetime import timedelta
 
-    today = datetime.now(tz=timezone.utc).date()
+    today = desk_now().date()
     almost_a_year_ago = (today - timedelta(days=355)).isoformat()
     invoke(["tool", "calibrate", "TW-001", "--on", almost_a_year_ago, "--json"])
     _json(capsys)

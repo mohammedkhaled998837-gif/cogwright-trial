@@ -111,6 +111,10 @@ class QuotingService(Service):
                     else QuotationState.SUPERSEDED
                 )
                 self._quotations.save(replace(previous, state=closed_state, updated_at=stamp))
+                if closed_state is QuotationState.SUPERSEDED:
+                    self.database.execute(
+                        "UPDATE quotations SET superseded_at=? WHERE id=?", (stamp, previous.id)
+                    )
             revision = len(self._quotations.list_for(work_order_id)) + 1
             quotation = Quotation(
                 id=new_id(QUOTATION_PREFIX),
@@ -195,6 +199,9 @@ class QuotingService(Service):
                     closed_at=stamp,
                     updated_at=stamp,
                 )
+            )
+            self.database.execute(
+                "UPDATE quotations SET declined_at=? WHERE id=?", (stamp, quotation.id)
             )
             self.record(
                 actor=actor,

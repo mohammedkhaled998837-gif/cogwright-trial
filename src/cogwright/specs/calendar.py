@@ -11,6 +11,7 @@ from __future__ import annotations
 import calendar
 from datetime import date, datetime, time, timedelta, timezone
 
+from cogwright.specs.clock import day_of, from_iso, start_of_next_day
 from cogwright.specs.errors import ValidationError
 
 
@@ -47,3 +48,33 @@ def as_of_moment(text: str | None) -> datetime | None:
     except ValueError as invalid:
         raise ValidationError("as-of must be a date like 2026-03-04", text=text) from invalid
     return datetime.combine(day, time.min, tzinfo=timezone.utc)
+
+
+def report_cutoff(text: str | None, zone: str) -> datetime | None:
+    """Last stored instant of the requested shop day, including a clock change."""
+    parsed = as_of_moment(text)
+    if parsed is None:
+        return None
+    end = start_of_next_day(parsed.date(), zone).astimezone(timezone.utc)
+    return end - timedelta(milliseconds=1)
+
+
+def cap_window(until: str | None, as_of: datetime | None, zone: str) -> str | None:
+    """Earlier of the exclusive end date and the day after an inclusive cutoff."""
+    if as_of is None:
+        return until
+    end = (day_of(as_of, zone) + timedelta(days=1)).isoformat()
+    return min(until, end) if until else end
+
+
+def report_cutoff_before(until: str | None, zone: str) -> datetime | None:
+    """Last instant before an exclusive shop date."""
+    end = as_of_moment(until)
+    if end is None:
+        return None
+    return report_cutoff((end.date() - timedelta(days=1)).isoformat(), zone)
+
+
+def shop_date(stamp: str, zone: str) -> str:
+    """Display stored instants in the same calendar as the report window."""
+    return stamp if len(stamp) <= 10 else day_of(from_iso(stamp), zone).isoformat()

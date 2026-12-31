@@ -17,6 +17,7 @@ from cogwright.specs.records.billing_documents import INVOICE_PREFIX, Invoice
 from cogwright.store.database import Database
 from cogwright.store.integrity import as_domain_error
 from cogwright.store.invoicing_money import MoneyRows
+from cogwright.store.movements import movements, projection
 
 _INVOICE_COLUMNS = (
     "id, number, work_order_id, quotation_id, state, currency, subtotal_minor, tax_minor, "
@@ -188,6 +189,7 @@ class InvoiceRepository(MoneyRows):
         since: str | None = None,
         until: str | None = None,
         customer_code: str | None = None,
+        zone: str = "UTC",
     ) -> list[Invoice]:
         """Invoices newest first, optionally in one state, one account and inside one window.
 
@@ -196,32 +198,26 @@ class InvoiceRepository(MoneyRows):
         """
         if limit < 1 or limit > 1000:
             raise ValidationError("limit must be between 1 and 1000", limit=limit)
-        columns = (
-            "SELECT id, number, work_order_id, quotation_id, state, currency, subtotal_minor, "
-            "tax_minor, total_minor, paid_minor, credited_minor, written_off_minor, "
-            "issued_at, due_at, note, "
-            "created_at, updated_at FROM invoices"
-        )
-        clauses: list[str] = []
-        values: list[object] = []
-        if state is not None:
-            clauses.append("state = ?")
-            values.append(state.value)
-        if since is not None:
-            clauses.append("coalesce(issued_at, created_at) >= ?")
-            values.append(since)
-        if until is not None:
-            clauses.append("coalesce(issued_at, created_at) < ?")
-            values.append(until)
+        account = None
         if customer_code is not None:
-            clauses.append(
-                "work_order_id IN (SELECT o.id FROM work_orders o JOIN customers c "
-                "ON c.id = o.customer_id WHERE c.code = ?)"
+            account = self._database.scalar(
+                "SELECT id FROM customers WHERE code = ?", (customer_code,)
             )
-            values.append(customer_code)
-        where = "" if not clauses else " WHERE " + " AND ".join(clauses)
-        rows = self._database.query(
-            f"{columns}{where} ORDER BY created_at DESC LIMIT ?", (*values, limit)
+            if account is None:
+                return []
+        rows = movements(
+            self._database,
+            projection("""
+                SELECT d.* FROM documents d
+                 WHERE (:state IS NULL OR d.state = :state)
+                 ORDER BY d.created_at DESC, d.number DESC LIMIT :limit
+            """),
+            zone=zone,
+            since=since,
+            until=until,
+            state=state.value if state else None,
+            account=account,
+            limit=str(limit),
         )
         return [invoice_from_row(row) for row in rows]
 

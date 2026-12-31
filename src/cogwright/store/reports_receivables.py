@@ -3,30 +3,16 @@
 from __future__ import annotations
 
 from cogwright.store.database import Database
+from cogwright.store.movements import movement_report, projection
 from cogwright.store.statements import statement
 
-_UNPAID_INVOICES_AS_OF_SQL = """
-SELECT i.number, c.code AS customer_code, c.name AS customer_name, i.due_at,
-       i.total_minor
-       - (coalesce((SELECT sum(p.amount_minor) FROM invoice_payments p
-                     WHERE p.invoice_id = i.id AND p.paid_at <= ?), 0)
-          - coalesce((SELECT sum(f.amount_minor) FROM invoice_refunds f
-                       WHERE f.invoice_id = i.id AND f.refunded_at <= ?), 0))
-       - coalesce((SELECT sum(n.amount_minor) FROM credit_notes n
-                    WHERE n.invoice_id = i.id AND n.credited_at <= ?), 0)
-       - (coalesce((SELECT sum(w.amount_minor) FROM invoice_write_offs w
-                     WHERE w.invoice_id = i.id AND w.written_off_at <= ?), 0)
-          - coalesce((SELECT sum(v.amount_minor) FROM invoice_recoveries v
-                       WHERE v.invoice_id = i.id AND v.recovered_at <= ?), 0))
-           AS outstanding_minor
-  FROM invoices i
-  JOIN work_orders w ON w.id = i.work_order_id
-  JOIN customers c ON c.id = w.customer_id
- WHERE i.state <> 'void'
-   AND i.issued_at IS NOT NULL
-   AND i.issued_at <= ?
- ORDER BY i.due_at IS NULL, i.due_at, i.number
-"""
+_UNPAID_INVOICES_AS_OF_SQL = projection("""
+SELECT b.number, c.code AS customer_code, c.name AS customer_name, b.due_at,
+       b.outstanding_minor, b.outstanding_minor AS due_minor,
+       s.code AS site_code, s.name AS site_name
+  FROM balances b JOIN customers c ON c.id = b.customer_id JOIN sites s ON s.id = b.site_id
+ WHERE b.outstanding_minor > 0 ORDER BY b.due_at IS NULL, b.due_at, b.number
+""")
 
 _UNPAID_INVOICES_BY_SITE_SQL = """
 SELECT b.number,
@@ -44,34 +30,6 @@ SELECT b.number,
  ORDER BY b.due_at
 """
 
-_UNPAID_INVOICES_BY_SITE_AS_OF_SQL = """
-SELECT i.number,
-       c.code AS customer_code,
-       s.code AS site_code,
-       s.name AS site_name,
-       i.due_at,
-       i.total_minor
-       - (coalesce((SELECT sum(p.amount_minor) FROM invoice_payments p
-                     WHERE p.invoice_id = i.id AND p.paid_at <= ?), 0)
-          - coalesce((SELECT sum(f.amount_minor) FROM invoice_refunds f
-                       WHERE f.invoice_id = i.id AND f.refunded_at <= ?), 0))
-       - coalesce((SELECT sum(n.amount_minor) FROM credit_notes n
-                    WHERE n.invoice_id = i.id AND n.credited_at <= ?), 0)
-       - (coalesce((SELECT sum(w.amount_minor) FROM invoice_write_offs w
-                     WHERE w.invoice_id = i.id AND w.written_off_at <= ?), 0)
-          - coalesce((SELECT sum(v.amount_minor) FROM invoice_recoveries v
-                       WHERE v.invoice_id = i.id AND v.recovered_at <= ?), 0))
-           AS due_minor
-  FROM invoices i
-  JOIN work_orders w ON w.id = i.work_order_id
-  JOIN customers c ON c.id = w.customer_id
-  JOIN sites s ON s.id = w.site_id
- WHERE i.state <> 'void'
-   AND i.issued_at IS NOT NULL
-   AND i.issued_at <= ?
- ORDER BY i.due_at IS NULL, i.due_at, i.number
-"""
-
 _UNPAID_INVOICES_SQL = """
 SELECT b.number, c.code AS customer_code, c.name AS customer_name, b.due_at,
        b.total_minor, b.paid_minor,
@@ -83,52 +41,28 @@ SELECT b.number, c.code AS customer_code, c.name AS customer_name, b.due_at,
  ORDER BY b.due_at
 """
 
-_OVERDUE_INVOICES_SQL = """
-SELECT b.number, b.due_at, b.total_minor, b.paid_minor,
-       b.outstanding_minor AS due_minor
-  FROM invoice_balances b
- WHERE b.state NOT IN ('void', 'credited', 'draft', 'paid')
-   AND b.outstanding_minor > 0
-   AND b.due_at IS NOT NULL
-   AND b.due_at < ?
- ORDER BY b.due_at
-"""
+_OVERDUE_INVOICES_SQL = projection("""
+SELECT b.number, b.due_at, b.total_minor, b.paid_minor, b.outstanding_minor AS due_minor
+  FROM balances b WHERE b.outstanding_minor > 0 AND b.due_at < :today
+ ORDER BY b.due_at, b.number
+""")
 
-_OVERDUE_BY_SITE_SQL = """
-SELECT c.code AS customer_code,
-       s.code AS site_code,
-       s.name AS site_name,
-       count(*) AS invoices,
-       sum(b.outstanding_minor) AS due_minor,
+_OVERDUE_BY_SITE_SQL = projection("""
+SELECT c.code AS customer_code, s.code AS site_code, s.name AS site_name,
+       count(*) AS invoices, sum(b.outstanding_minor) AS due_minor,
        min(b.due_at) AS oldest_due_at
-  FROM invoice_balances b
-  JOIN customers c ON c.id = b.customer_id
-  JOIN work_orders w ON w.id = b.work_order_id
-  JOIN sites s ON s.id = w.site_id
- WHERE b.state NOT IN ('void', 'credited', 'draft', 'paid')
-   AND b.outstanding_minor > 0
-   AND b.due_at IS NOT NULL
-   AND b.due_at < ?
- GROUP BY s.id
- ORDER BY due_minor DESC, c.code, s.code
-"""
+  FROM balances b JOIN customers c ON c.id = b.customer_id JOIN sites s ON s.id = b.site_id
+ WHERE b.outstanding_minor > 0 AND b.due_at < :today
+ GROUP BY s.id ORDER BY due_minor DESC, c.code, s.code
+""")
 
-_OVERDUE_BY_CUSTOMER_SQL = """
-SELECT c.code AS customer_code,
-       c.name AS customer_name,
-       count(*) AS invoices,
-       sum(b.outstanding_minor) AS due_minor,
-       min(b.due_at) AS oldest_due_at
-  FROM invoice_balances b
-  JOIN customers c ON c.id = b.customer_id
- WHERE b.state NOT IN ('void', 'credited', 'draft', 'paid')
-   AND b.outstanding_minor > 0
-   AND b.due_at IS NOT NULL
-   AND b.due_at < ?
- GROUP BY c.id
- ORDER BY due_minor DESC, c.code
-"""
-
+_OVERDUE_BY_CUSTOMER_SQL = projection("""
+SELECT c.code AS customer_code, c.name AS customer_name, count(*) AS invoices,
+       sum(b.outstanding_minor) AS due_minor, min(b.due_at) AS oldest_due_at
+  FROM balances b JOIN customers c ON c.id = b.customer_id
+ WHERE b.outstanding_minor > 0 AND b.due_at < :today
+ GROUP BY c.id ORDER BY due_minor DESC, c.code
+""")
 
 _FORECAST_SQL = """
 WITH open_bills AS (
@@ -259,18 +193,7 @@ SELECT s.code AS site_code,
 class ReceivableQueries:
     """What customers owe: bills unpaid, past their due date, or as they stood on a past day."""
 
-    unpaid_invoices_as_of = statement(
-        _UNPAID_INVOICES_AS_OF_SQL,
-        lambda moment: (
-            moment,
-            moment,
-            moment,
-            moment,
-            moment,
-            moment,
-        ),
-        "What was owed on a past day, rebuilt from the movements dated up to it.",
-    )
+    unpaid_invoices_as_of = movement_report(_UNPAID_INVOICES_AS_OF_SQL)
 
     unpaid_invoices_by_site = statement(
         _UNPAID_INVOICES_BY_SITE_SQL,
@@ -278,18 +201,7 @@ class ReceivableQueries:
         "Invoices with money still owed, with the site each one was written for.",
     )
 
-    unpaid_invoices_by_site_as_of = statement(
-        _UNPAID_INVOICES_BY_SITE_AS_OF_SQL,
-        lambda moment: (
-            moment,
-            moment,
-            moment,
-            moment,
-            moment,
-            moment,
-        ),
-        "What each site owed on a past day, rebuilt from the movements dated up to it.",
-    )
+    unpaid_invoices_by_site_as_of = movement_report(_UNPAID_INVOICES_AS_OF_SQL)
 
     forecast_by_site = statement(
         _FORECAST_BY_SITE_SQL,
@@ -319,23 +231,11 @@ class ReceivableQueries:
         _UNPAID_INVOICES_SQL, lambda: (), "Invoices with money still owed, whatever their due date."
     )
 
-    overdue_invoices = statement(
-        _OVERDUE_INVOICES_SQL,
-        lambda today: (today,),
-        "Invoices past their due date with money still owed.",
-    )
+    overdue_invoices = movement_report(_OVERDUE_INVOICES_SQL)
 
-    overdue_by_site = statement(
-        _OVERDUE_BY_SITE_SQL,
-        lambda today: (today,),
-        "The overdue book per site, the biggest debt first.",
-    )
+    overdue_by_site = movement_report(_OVERDUE_BY_SITE_SQL)
 
-    overdue_by_customer = statement(
-        _OVERDUE_BY_CUSTOMER_SQL,
-        lambda today: (today,),
-        "The overdue book per account: how many bills, how much, and how late the oldest is.",
-    )
+    overdue_by_customer = movement_report(_OVERDUE_BY_CUSTOMER_SQL)
 
     def __init__(self, database: Database) -> None:
         self._database = database

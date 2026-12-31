@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 import pytest
+from tests.desk_day import desk_now
 from tests.workshop import Workshop
 
 from cogwright.domain.collections import CollectionsService, Receivable
@@ -64,7 +65,6 @@ def test_the_board_and_the_report_agree_on_how_late_an_invoice_is(shop: Workshop
 
 def test_the_report_can_be_asked_about_a_past_day(shop: Workshop) -> None:
     """The board has taken a date since it existed; the ageing report takes one now."""
-    from datetime import datetime, timezone
 
     shop.billing.invoice(shop.released(), actor="ops")
     moment = shop.clock.now() + timedelta(days=45)
@@ -74,4 +74,4 @@ def test_the_report_can_be_asked_about_a_past_day(shop: Workshop) -> None:
     # Issued with 30-day terms, so 45 days on is 15 days late.
     assert rows[0].bucket == "1-30"
     assert rows[0].bucket == _board(shop, 45)[0].bucket
-    assert datetime.now(timezone.utc) > moment  # the date is in the past, not "now"
+    assert desk_now() > moment  # the date is in the past, not "now"

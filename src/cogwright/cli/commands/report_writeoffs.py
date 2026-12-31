@@ -10,6 +10,7 @@ import click
 from cogwright.cli.main_support import checked_top, runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_writeoff_types import WriteOffSite
+from cogwright.specs.calendar import shop_date
 from cogwright.specs.errors import NoResultError
 from cogwright.specs.money import Money
 
@@ -125,8 +126,10 @@ def write_offs_command(
     """Money the shop has given up on collecting, bill by bill or account by account."""
     with runtime_from(ctx) as runtime:
         reports = runtime.reports()
+        if days is not None:
+            since = reports.window_start(since, until, days)
         if net:
-            totals = reports.write_off_net(days=days, since=since, until=until)
+            totals = reports.write_off_net(since=since, until=until)
             if as_json:
                 emit_json(
                     [
@@ -237,11 +240,11 @@ def write_offs_command(
                 by_place = [row for row in by_place if row.written_off.minor >= _floor(min_amount)]
             if top is not None:
                 by_place = by_place[: checked_top(top)]
-            _emit_write_off_sites(by_place, as_json)
+            _emit_write_off_sites(by_place, as_json, runtime.clock.zone)
             return
 
         if by_customer:
-            by_account = reports.written_off_totals(days=days)
+            by_account = reports.written_off_totals(since=since, until=until)
             if min_amount is not None:
                 by_account = [
                     row for row in by_account if row.written_off.minor >= _floor(min_amount)
@@ -313,7 +316,7 @@ def write_offs_command(
             raise NoResultError("nothing has been written off")
 
 
-def _emit_write_off_sites(rows: list[WriteOffSite], as_json: bool) -> None:
+def _emit_write_off_sites(rows: list[WriteOffSite], as_json: bool, zone: str = "UTC") -> None:
     """One line per site: the account it belongs to, the decisions and the money given up."""
     if as_json:
         emit_json(
@@ -340,7 +343,7 @@ def _emit_write_off_sites(rows: list[WriteOffSite], as_json: bool) -> None:
                     row.site_name,
                     str(row.write_offs),
                     row.written_off.render(),
-                    row.last_written_off_at[:10],
+                    shop_date(row.last_written_off_at, zone),
                 ]
                 for row in rows
             ],

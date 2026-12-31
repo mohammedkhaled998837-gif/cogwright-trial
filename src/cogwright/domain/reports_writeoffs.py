@@ -17,8 +17,8 @@ from cogwright.domain.report_writeoff_types import (
     WrittenOffTotal,
 )
 from cogwright.domain.reports_money_helpers import period_label
+from cogwright.specs.clock import Clock, to_iso
 from cogwright.specs.clock import from_iso as _parse_moment
-from cogwright.specs.clock import to_iso
 from cogwright.specs.errors import ValidationError
 from cogwright.specs.money import Money
 
@@ -26,6 +26,7 @@ from cogwright.specs.money import Money
 class WriteOffReports:
     """The write-off reports, mixed into the money book."""
 
+    clock: Clock
     _queries: Any
     currency: str
     _window: Callable[..., tuple[str | None, str | None]]
@@ -73,7 +74,9 @@ class WriteOffReports:
             for row in self._queries.written_off_by_site(since=start, until=end)
         ]
 
-    def written_off_totals(self, *, days: int | None = None) -> list[WrittenOffTotal]:
+    def written_off_totals(
+        self, *, days: int | None = None, since: str | None = None, until: str | None = None
+    ) -> list[WrittenOffTotal]:
         """What each account has had written off, over a window of days or all of it.
 
         The window is on the decision: a bill issued last year and given up on this month is
@@ -81,7 +84,9 @@ class WriteOffReports:
         """
         if days is not None and days < 1:
             raise ValidationError("the window must be at least one day", days=days)
-        since = None if days is None else self._since(days)
+        since, until = self._window(since, until)
+        if days is not None:
+            since = self._since(days)
         return [
             WrittenOffTotal(
                 customer_code=str(row["customer_code"]),
@@ -89,7 +94,7 @@ class WriteOffReports:
                 written_off=self._money(row["written_off_minor"]),
                 last_written_off_at=str(row["last_written_off_at"]),
             )
-            for row in self._queries.written_off_totals(since=since)
+            for row in self._queries.written_off_totals(since=since, until=until)
         ]
 
     def write_off_reasons(
@@ -200,10 +205,8 @@ class WriteOffReports:
         """
         limit = None if as_of is None else to_iso(as_of)
         start, end = self._window(since, until)
-        if limit is not None:
-            start, end = start, end if end is not None else limit
         totals: dict[str, tuple[int, int]] = {}
-        for row in self._queries.written_off_invoices(since=start, until=end):
+        for row in self._queries.written_off_invoices(since=start, until=end, moment=limit):
             decided = row["written_off_at"]
             due = row["due_at"]
             if decided is None:
@@ -212,7 +215,9 @@ class WriteOffReports:
                 # A decision taken after the day being reported had not been taken yet.
                 continue
             bucket = receivable_bucket(
-                days_past(None if due is None else str(due), _parse_moment(str(decided)))
+                days_past(
+                    None if due is None else str(due), _parse_moment(str(decided)), self.clock.zone
+                )
             )
             write_offs, amount = totals.get(bucket, (0, 0))
             totals[bucket] = (write_offs + 1, amount + int(row["written_off_minor"]))

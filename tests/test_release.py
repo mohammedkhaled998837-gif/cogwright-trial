@@ -7,11 +7,13 @@ import json
 import os
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+
+from tests.desk_day import DeskDateTime, desk_now
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "release.py"
 GIT = ["git", "-c", "user.name=Release Test", "-c", "user.email=release@example.invalid"]
@@ -25,6 +27,7 @@ def _load() -> ModuleType:
     # sys.modules, and a module loaded from a path is not there unless it is put there.
     sys.modules[spec.name] = module
     spec.loader.exec_module(module)
+    vars(module)["datetime"] = DeskDateTime
     return module
 
 
@@ -266,7 +269,7 @@ def test_a_ledger_older_than_the_limit_is_refused(
     monkeypatch.setattr(release, "GATES", (("tests", (sys.executable, "-c", "pass")),))
     assert release.main(["1.2.3", "--dry-run"], root=repo) == 0
 
-    late = datetime.now(timezone.utc) + timedelta(hours=2)
+    late = desk_now() + timedelta(hours=2)
     found = release.ledger_problems(repo, release.GATES, now=late)
     assert any("older" in problem.detail for problem in found)
 

@@ -15,6 +15,7 @@ from cogwright.cli.commands.billing_previews import (
 )
 from cogwright.cli.main_support import runtime_from
 from cogwright.cli.render import emit_json, emit_table
+from cogwright.specs.calendar import report_cutoff_before
 from cogwright.specs.clock import day_of, from_iso
 from cogwright.specs.enums import InvoiceState, parse_enum
 from cogwright.specs.errors import NoResultError
@@ -28,6 +29,7 @@ INVOICE_STATES = [member.value for member in InvoiceState]
 def register(group: click.Group) -> None:
     """Attach the invoice commands to the billing group."""
     for command in (
+        close_month_command,
         invoice_command,
         pay_command,
         receipt_command,
@@ -36,6 +38,20 @@ def register(group: click.Group) -> None:
     ):
         group.add_command(command)
     register_adjustments(group)
+
+
+@click.command("close-month")
+@click.argument("month")
+@click.option("--json", "as_json", is_flag=True, help="Emit the closed month as JSON.")
+@click.pass_context
+def close_month_command(ctx: click.Context, month: str, as_json: bool) -> None:
+    """Close YYYY-MM to new postings. Later corrections keep their own dates."""
+    with runtime_from(ctx) as runtime:
+        runtime.billing().close_month(month, actor=runtime.settings.actor)
+    if as_json:
+        emit_json({"closed": month}, sys.stdout)
+    else:
+        click.echo(f"Closed {month}")
 
 
 @click.command("terms")
@@ -80,6 +96,8 @@ def invoice_command(
 
 @click.command("pay")
 @click.argument("invoice_number")
+@click.option("--on", default=None, help="Actual payment day (YYYY-MM-DD), default today.")
+@click.option("--reference", default=None, help="Unique reference on the receipt.")
 @click.option("--amount", required=True, help="How much was paid.")
 @click.option(
     "--dry-run",
@@ -93,6 +111,8 @@ def pay_command(
     ctx: click.Context,
     invoice_number: str,
     amount: str,
+    on: str | None,
+    reference: str | None,
     dry_run: bool,
     as_json: bool,
 ) -> None:
@@ -101,12 +121,16 @@ def pay_command(
         if dry_run:
             preview = runtime.billing().preview_payment(
                 invoice_number,
+                on=on,
+                reference=reference,
                 amount=Money.parse(amount, runtime.settings.currency),
             )
             _emit_payment_preview(preview, as_json)
             return
         invoice = runtime.billing().pay(
             invoice_number,
+            on=on,
+            reference=reference,
             actor=runtime.settings.actor,
             amount=Money.parse(amount, runtime.settings.currency),
         )
@@ -115,6 +139,8 @@ def pay_command(
 
 @click.command("receipt")
 @click.argument("customer_reference")
+@click.option("--on", default=None, help="Actual payment day (YYYY-MM-DD), default today.")
+@click.option("--reference", default=None, help="Unique reference on the receipt.")
 @click.option("--amount", required=True, help="How much the customer paid.")
 @click.option(
     "--dry-run",
@@ -128,6 +154,8 @@ def receipt_command(
     ctx: click.Context,
     customer_reference: str,
     amount: str,
+    on: str | None,
+    reference: str | None,
     dry_run: bool,
     as_json: bool,
 ) -> None:
@@ -142,13 +170,15 @@ def receipt_command(
         receipts = runtime.receipts()
         money = Money.parse(amount, runtime.settings.currency)
         if dry_run:
-            preview = receipts.preview(customer.id, amount=money)
+            preview = receipts.preview(customer.id, amount=money, on=on, reference=reference)
             _emit_receipt_preview(preview, as_json)
             return
         receipt = receipts.receipt(
             customer.id,
             actor=runtime.settings.actor,
             amount=money,
+            on=on,
+            reference=reference,
         )
     if as_json:
         emit_json(receipt.to_json(), sys.stdout)
@@ -262,7 +292,8 @@ def invoices_command(
         if unpaid:
             invoices = [invoice for invoice in invoices if not invoice.outstanding.is_zero]
         if overdue:
-            today = runtime.clock.today()
+            cutoff = report_cutoff_before(until, runtime.clock.zone)
+            today = day_of(cutoff, runtime.clock.zone) if cutoff else runtime.clock.today()
             invoices = [
                 invoice
                 for invoice in invoices

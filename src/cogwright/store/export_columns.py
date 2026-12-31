@@ -8,6 +8,7 @@ decimal and hours as a decimal, because a spreadsheet has no concept of a minor 
 from __future__ import annotations
 
 from cogwright.store.export_money import MONEY_COLUMNS
+from cogwright.store.movements import projection
 
 CUSTOMERS = (
     "id",
@@ -213,17 +214,17 @@ _QUERIES: dict[str, str] = {
           JOIN parts p ON p.id = sc.part_id
          ORDER BY sc.counted_at DESC, p.sku
     """,
-    "warranty": """
-        SELECT substr(q.issued_at, 1, 7) AS month, c.code AS customer_code,
-               count(*) AS quotations,
-               printf('%.2f', sum(q.covered_minor) / 100.0) AS covered
-          FROM quotations q
+    "warranty": projection("""
+        SELECT q.month, c.code AS customer_code,
+               sum(q.priced) AS quotations,
+               render_money(sum(q.covered_minor), q.currency) AS covered
+          FROM pricing q
           JOIN work_orders w ON w.id = q.work_order_id
           JOIN customers c ON c.id = w.customer_id
-         WHERE q.covered_minor > 0
+         WHERE q.covered_minor <> 0
          GROUP BY month, c.id
          ORDER BY month DESC, covered DESC
-    """,
+    """),
     "stock-classes": """
         SELECT part_class,
                count(*) AS parts,

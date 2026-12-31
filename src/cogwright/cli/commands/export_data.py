@@ -61,7 +61,9 @@ def _export_command(name: str) -> click.Command:
         if (since is not None or until is not None) and name not in WINDOW_COLUMNS:
             raise ValidationError("that entity has no date of its own to window on", entity=name)
         with runtime_from(ctx) as runtime:
-            rows = export_rows(runtime.database, name, since=since, until=until)
+            rows = export_rows(
+                runtime.database, name, clock=runtime.clock, since=since, until=until
+            )
         if not rows:
             raise NoResultError(_empty_message(name))
         columns = export_columns(name)
@@ -114,7 +116,7 @@ def all_command(ctx: click.Context, directory: Path, force: bool) -> None:
     if directory.exists() and not directory.is_dir():
         raise UsageError("--to must be a directory", path=str(directory))
     with runtime_from(ctx) as runtime:
-        bundle = export_bundle(runtime.database, directory, force=force)
+        bundle = export_bundle(runtime.database, directory, force=force, clock=runtime.clock)
     if not bundle.written:
         raise NoResultError("there is nothing to export yet")
     lines = [f"wrote {len(bundle.written)} entities to {bundle.directory}"]

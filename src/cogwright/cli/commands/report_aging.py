@@ -9,7 +9,7 @@ import click
 from cogwright.cli.main_support import checked_top, runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_money_types import CustomerAgingRow, SiteAgingRow
-from cogwright.specs.calendar import as_of_moment
+from cogwright.specs.calendar import report_cutoff
 from cogwright.specs.errors import NoResultError, UsageError
 from cogwright.specs.money import Money
 
@@ -99,10 +99,10 @@ def aging_command(
     as_json: bool,
 ) -> None:
     """Money owed and money given up on, bucketed by how far past its due date it is."""
-    as_of = as_of_moment(as_of_text)
     if by_customer and by_site:
         raise UsageError("pick one board: --by-customer or --by-site")
     with runtime_from(ctx) as runtime:
+        as_of = report_cutoff(as_of_text, runtime.clock.zone)
         reports = runtime.reports()
         if by_site:
             places = reports.aging_by_site(as_of=as_of)

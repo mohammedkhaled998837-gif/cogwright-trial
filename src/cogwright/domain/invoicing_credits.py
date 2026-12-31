@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
+from cogwright.domain.postings import posting_stamp
 from cogwright.specs.enums import InvoiceState
 from cogwright.specs.errors import MoneyError, RuleViolationError, ValidationError
 from cogwright.specs.ids import new_id
@@ -65,9 +66,12 @@ def void(service: InvoicingService, invoice_number: str, *, actor: str) -> Invoi
     with service.database.transaction():
         invoice = service._invoices.by_number(invoice_number)
         refuse_a_void(invoice)
-        stamp = service.stamp()
+        stamp = posting_stamp(service.database, service.clock)
         updated = service._invoices.save(
             replace(invoice, state=InvoiceState.VOID, updated_at=stamp)
+        )
+        service.database.execute(
+            "UPDATE invoices SET voided_at = ? WHERE id = ?", (stamp, invoice.id)
         )
         service._release_for_rebilling(invoice.work_order_id, stamp)
         service.record(
@@ -101,7 +105,7 @@ def credit(
         if invoice.settled_by(invoice.paid, credited):
             # Credits alone close the invoice; a payment that got there first keeps it paid.
             state = InvoiceState.PAID if invoice.paid.minor > 0 else InvoiceState.CREDITED
-        stamp = service.stamp()
+        stamp = posting_stamp(service.database, service.clock)
         updated = service._invoices.save(
             replace(invoice, credited=credited, state=state, updated_at=stamp)
         )

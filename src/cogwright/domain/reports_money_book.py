@@ -26,6 +26,7 @@ from cogwright.domain.report_types import (
 )
 from cogwright.domain.reports_base import ReportBase
 from cogwright.domain.reports_money_helpers import period_label
+from cogwright.specs.calendar import cap_window, report_cutoff_before
 from cogwright.specs.clock import from_iso as _parse_moment
 from cogwright.specs.clock import to_iso
 from cogwright.specs.errors import ValidationError
@@ -117,7 +118,9 @@ class BookReports(ReportBase):
         position today; written off and recovered are movements over a period. Adding them into
         one number would be a figure nobody can act on.
         """
-        board = self.aging_board(as_of=as_of)
+        until = cap_window(until, as_of, self.clock.zone)
+        cutoff = report_cutoff_before(until, self.clock.zone)
+        board = self.aging_board(as_of=cutoff if cutoff is not None else as_of)
         net = self.write_off_net(days=days, since=since, until=until)
         return BookSummary(
             currency=self.currency,
@@ -219,7 +222,9 @@ class BookReports(ReportBase):
             if bucket in totals
         ]
 
-    def recovered_by_age(self, *, as_of: datetime | None = None) -> list[RecoveryBucket]:
+    def recovered_by_age(
+        self, *, as_of: datetime | None = None, since: str | None = None, until: str | None = None
+    ) -> list[RecoveryBucket]:
         """Money that came back, by how late the bill was when the money arrived.
 
         It is the third column of the same story: what is owed, what was given up on, and what
@@ -227,7 +232,8 @@ class BookReports(ReportBase):
         """
         limit = None if as_of is None else to_iso(as_of)
         totals: dict[str, tuple[int, int]] = {}
-        for row in self._queries.recoveries_with_due_dates():
+        start, end = self._window(since, until)
+        for row in self._queries.recoveries_with_due_dates(since=start, until=end, moment=limit):
             recovered_at = str(row["recovered_at"])
             if limit is not None and recovered_at > limit:
                 continue

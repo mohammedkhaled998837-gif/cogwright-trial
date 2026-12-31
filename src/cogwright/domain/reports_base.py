@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+from cogwright.specs.calendar import as_of_moment
 from cogwright.specs.clock import Clock, to_iso
 from cogwright.specs.errors import ValidationError
 from cogwright.specs.money import Money
@@ -26,7 +27,7 @@ class ReportBase:
         self.database = database
         self.clock = clock
         self.currency = currency
-        self._queries = CashQueries(database)
+        self._queries = CashQueries(database, clock.zone)
 
     def _money(self, minor: int | None) -> Money:
         return Money(int(minor or 0), self.currency)
@@ -43,6 +44,17 @@ class ReportBase:
         if since is not None and until is not None and since >= until:
             raise ValidationError("the window ends before it starts", since=since, until=until)
         return since, until
+
+    def window_start(self, since: str | None, until: str | None, days: int) -> str:
+        """Count complete shop days backwards from the report's own endpoint."""
+        self._window(since, until)
+        if not 1 <= days <= MAX_WINDOW_DAYS:
+            raise ValidationError(
+                "the window must be at least one day and at most ten years", days=days
+            )
+        end = as_of_moment(until)
+        exclusive = end.date() if end else self.clock.today() + timedelta(days=1)
+        return max(since or "", (exclusive - timedelta(days=days)).isoformat())
 
     def _since(self, days: int, *, as_of: datetime | None = None) -> str:
         """The first instant of the window, refusing a window nobody meant to ask for.

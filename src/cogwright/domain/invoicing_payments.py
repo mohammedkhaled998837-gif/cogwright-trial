@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 
+from cogwright.domain.postings import payment_date, payment_reference, posting_stamp, recoveries
 from cogwright.specs.clock import Clock, from_iso, to_iso
 from cogwright.specs.enums import InvoiceState
 from cogwright.specs.errors import MoneyError, RuleViolationError, ValidationError
@@ -56,7 +57,9 @@ class PaymentReports:
             issued = from_iso(str(invoice.issued_at or self.stamp()))
             due = to_iso(issued + timedelta(days=days))
             updated = self._invoices.set_due_date(
-                invoice_id=invoice.id, due_at=due, updated_at=self.stamp()
+                invoice_id=invoice.id,
+                due_at=due,
+                updated_at=posting_stamp(self.database, self.clock),
             )
             self.record(
                 actor=actor,
@@ -67,31 +70,34 @@ class PaymentReports:
             )
         return updated
 
-    def pay(self, invoice_number: str, *, actor: str, amount: Money) -> Invoice:
+    def pay(
+        self,
+        invoice_number: str,
+        *,
+        actor: str,
+        amount: Money,
+        on: str | None = None,
+        reference: str | None = None,
+    ) -> Invoice:
         """Record a payment against an invoice, never beyond its total."""
         actor = self.require_actor(actor)
         with self.database.transaction():
-            invoice = self._invoices.by_number(invoice_number)
+            invoice = self._payment_target(invoice_number, on)
             recovered = self._payable(invoice, amount)
-            # Money can arrive after the shop gave up on it. That is a recovery, not an
-            # overpayment: the write-off comes down by what was recovered, so the invoice
-            # never carries a paid total larger than what is left to pay.
-            recovered = Money(
-                min(max(amount.minor - invoice.outstanding.minor, 0), invoice._written_off.minor),
-                invoice.currency,
-            )
+            stamp, original = payment_date(self.database, self.clock, invoice, on)
+            offsets = recoveries(self.database, self.clock, invoice, stamp, amount, recovered)
+            payment_reference(self.database, reference, stamp, actor)
             paid = invoice.paid + amount
             written_off = invoice._written_off - recovered
             settled = invoice.settled_by(paid, invoice._credited)
             state = InvoiceState.PAID if settled else InvoiceState.PART_PAID
-            stamp = self.stamp()
             updated = self._invoices.save(
                 replace(
                     invoice,
                     paid=paid,
                     written_off=written_off,
                     state=state,
-                    updated_at=stamp,
+                    updated_at=self.stamp(),
                 )
             )
             payment_id = new_id(PAYMENT_PREFIX)
@@ -101,15 +107,16 @@ class PaymentReports:
                 amount=amount,
                 actor=actor,
                 paid_at=stamp,
+                original_invoice_id=original,
             )
-            if recovered.minor > 0:
+            for when, portion in offsets:
                 self._invoices.add_recovery(
                     recovery_id=new_id(RECOVERY_PREFIX),
                     invoice_id=invoice.id,
                     payment_id=payment_id,
-                    amount=recovered,
+                    amount=portion,
                     actor=actor,
-                    recovered_at=stamp,
+                    recovered_at=when,
                 )
             self.record(
                 actor=actor,
@@ -118,6 +125,8 @@ class PaymentReports:
                 entity_id=invoice.id,
                 payload={
                     "amount": amount.render(),
+                    "paid_at": stamp,
+                    "reference": reference,
                     "paid": paid.render(),
                     "outstanding": updated.outstanding.render(),
                     "recovered": recovered.render(),
@@ -125,10 +134,20 @@ class PaymentReports:
             )
         return updated
 
-    def preview_payment(self, invoice_number: str, *, amount: Money) -> PaymentPreview:
+    def preview_payment(
+        self,
+        invoice_number: str,
+        *,
+        amount: Money,
+        on: str | None = None,
+        reference: str | None = None,
+    ) -> PaymentPreview:
         """What a payment would leave on the invoice, without recording it."""
-        invoice = self._invoices.by_number(invoice_number)
+        invoice = self._payment_target(invoice_number, on)
         recovered = self._payable(invoice, amount)
+        stamp, _ = payment_date(self.database, self.clock, invoice, on)
+        payment_reference(self.database, reference, stamp)
+        recoveries(self.database, self.clock, invoice, stamp, amount, recovered)
         return PaymentPreview(
             number=invoice.number,
             currency=invoice.currency,
@@ -137,6 +156,21 @@ class PaymentReports:
             recovered=recovered,
             outstanding_after=invoice.outstanding - amount + recovered,
         )
+
+    def _payment_target(self, number: str, on: str | None) -> Invoice:
+        """Only earlier cash evidenced against the same quote can follow a void."""
+        invoice = self._invoices.by_number(number)
+        if invoice.state is InvoiceState.VOID and on is not None:
+            current = self._invoices.for_work_order(invoice.work_order_id)
+            if (
+                current
+                and current.state is not InvoiceState.VOID
+                and current.quotation_id == invoice.quotation_id
+            ):
+                _, original = payment_date(self.database, self.clock, current, on)
+                if original == invoice.id:
+                    return current
+        return invoice
 
     def _payable(self, invoice: Invoice, amount: Money) -> Money:
         """What a payment would recover from a written-off bill, with every refusal applied.

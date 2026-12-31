@@ -6,6 +6,32 @@ All notable changes to Cogwright are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.173.0] - 2026-12-31
+
+### Added
+
+- `billing close-month 2026-03` closes a month to new postings. Later corrections stand on the day
+  they are made.
+- `billing pay` and `billing receipt` take `--on`, the day the money arrived, and `--reference`,
+  which refuses the same receipt a second time.
+
+### Changed
+
+- A void, a credit note, a refund, a write-off and a recovery count on their own day in every report,
+  statement and export, so a month that has ended keeps its figures. Migration 23 takes the missing
+  days from the audit trail and names the records that have none.
+- Tax on a credit or a void comes off in the month of the correction.
+- A bill issued again for the same quotation keeps its first due date.
+- Parts returned and hours removed keep the quantity, rate and cost they were booked at.
+- Money dated after today is refused.
+
+### Fixed
+
+- Days and months follow the shop's time zone, also when the clocks change.
+- The period close by site keeps two accounts apart when their sites share a code.
+- Currencies without decimals, and those with three, are accepted and printed correctly.
+- The runtime works on Windows: the time zone list is installed with the program.
+
 ## [0.172.0] - 2026-12-30
 
 - `export site-work` writes the jobs and the money on each site, with how many are still open, so

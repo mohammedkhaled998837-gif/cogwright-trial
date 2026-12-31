@@ -35,7 +35,7 @@ def test_a_backup_is_written_private_and_verified(
     assert report.ok
     assert report.integrity_ok
     assert report.audit_ok
-    assert report.schema_version == 22
+    assert report.schema_version == 23
     assert report.audit_entries == 1
     assert report.byte_size > 0
 

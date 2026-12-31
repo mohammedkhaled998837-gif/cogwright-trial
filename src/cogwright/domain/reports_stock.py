@@ -139,13 +139,18 @@ class StockReports(LabourReports, ShelfReports, ReportBase):
             for row in self._queries.parts_margin_by_month(since=start, until=end)
         ]
 
-    def margin_by_class(self, *, days: int = 30) -> list[ClassMarginRow]:
+    def margin_by_class(
+        self, *, days: int = 30, since: str | None = None, until: str | None = None
+    ) -> list[ClassMarginRow]:
         """The same parts margin, added up by the class the shelf files each part under.
 
         A manager deciding what to stock asks which kind of part pays for the shelf, and a
         list of a hundred SKUs does not answer that. The rows carry the same three money
         figures as the per-part report, so the two can be read side by side.
         """
+        start, end = self._window(since, until)
+        if start is None and end is None:
+            start = self._since(days)
         return [
             ClassMarginRow(
                 part_class=str(row["part_class"]),
@@ -155,7 +160,7 @@ class StockReports(LabourReports, ShelfReports, ReportBase):
                 cost=self._money(row["cost_minor"]),
                 margin=self._money(row["margin_minor"]),
             )
-            for row in self._queries.margin_by_class(since=self._since(days))
+            for row in self._queries.margin_by_class(since=start, until=end)
         ]
 
 

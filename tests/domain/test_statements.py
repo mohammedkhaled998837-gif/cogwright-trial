@@ -116,14 +116,17 @@ def test_an_account_with_nothing_on_it_has_an_empty_statement(
 def test_a_void_invoice_does_not_leave_a_debt_on_the_statement(
     shop: Workshop, statements: StatementService
 ) -> None:
-    """A void invoice never created a debt, so the statement must not show one."""
+    """The charge and its reversal must leave no debt."""
     number = shop.billing.invoice(shop.released(), actor="ops").number
     shop.billing.void(number, actor="ops")
 
     statement = statements.statement(_account(shop))
 
     assert statement.outstanding == Money(0)
-    assert [line.kind for line in statement.lines if line.kind == "invoice"] == []
+    assert [(line.kind, line.balance.minor) for line in statement.lines] == [
+        ("invoice", 12538),
+        ("void", 0),
+    ]
 
 
 def test_a_statement_totals_what_was_given_up_and_what_came_back(
@@ -148,7 +151,7 @@ def test_a_recovery_is_totalled_apart_from_the_write_off(
     statement = statements.statement(_account(shop))
     assert statement.recoveries == 1
     assert statement.came_back_money == Money(300)
-    assert statement.given_up_money == total - Money(300)
+    assert statement.given_up_money == total
     assert statement.outstanding == Money(0)
 
 

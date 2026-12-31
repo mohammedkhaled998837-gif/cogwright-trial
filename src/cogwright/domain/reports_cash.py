@@ -22,7 +22,7 @@ from cogwright.domain.reports_base import ReportBase
 from cogwright.domain.reports_money_helpers import period_label
 from cogwright.domain.reports_refunds import RefundReports
 from cogwright.domain.reports_tax import TaxReports
-from cogwright.specs.clock import start_of_day, to_iso, zone_shift
+from cogwright.specs.clock import to_iso
 from cogwright.specs.errors import ValidationError
 
 
@@ -132,7 +132,6 @@ class CashReports(TaxReports, AgingReports, RefundReports, ReportBase):
                 net=self._money(row["net_minor"]),
             )
             for row in self._queries.cash_by_week(
-                zone_shift(start_of_day(self.clock.today(), self.clock.zone)),
                 since=start,
                 until=end,
             )
@@ -191,6 +190,7 @@ class CashReports(TaxReports, AgingReports, RefundReports, ReportBase):
             start = to_iso(self.clock.now() - timedelta(days=31 * months))
         return [
             CashSiteRow(
+                customer_code=str(row["customer_code"]),
                 month=str(row["month"]),
                 site_code=str(row["site_code"]),
                 site_name=str(row["site_name"] or ""),
@@ -218,7 +218,6 @@ class CashReports(TaxReports, AgingReports, RefundReports, ReportBase):
                 net=self._money(row["net_minor"]),
             )
             for row in self._queries.cash_by_day(
-                zone_shift(start_of_day(self.clock.today(), self.clock.zone)),
                 since=start,
                 until=end,
             )

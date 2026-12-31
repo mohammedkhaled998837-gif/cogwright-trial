@@ -24,15 +24,15 @@ def test_a_fresh_database_is_at_version_zero(empty_database: Database) -> None:
 
 
 def test_apply_reports_the_versions_it_applied(empty_database: Database, clock: FixedClock) -> None:
-    expected = list(range(1, 23))
+    expected = list(range(1, 24))
     assert apply(empty_database, clock) == expected
-    assert current_version(empty_database) == 22
+    assert current_version(empty_database) == 23
 
 
 def test_applying_twice_changes_nothing(empty_database: Database, clock: FixedClock) -> None:
     apply(empty_database, clock)
     assert apply(empty_database, clock) == []
-    assert len(applied_migrations(empty_database)) == 22
+    assert len(applied_migrations(empty_database)) == 23
 
 
 def test_applied_migration_records_its_name_and_time(
@@ -62,6 +62,7 @@ def test_applied_migration_records_its_name_and_time(
         (20, "invoice_write_off", "2026-03-04T05:06:07.890Z"),
         (21, "invoice_write_offs", "2026-03-04T05:06:07.890Z"),
         (22, "invoice_recoveries", "2026-03-04T05:06:07.890Z"),
+        (23, "dated_postings", "2026-03-04T05:06:07.890Z"),
     ]
 
 

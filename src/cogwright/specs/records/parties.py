@@ -39,7 +39,8 @@ class Customer:
         parse_id(self.id, CUSTOMER_PREFIX)
         object.__setattr__(self, "code", require_code(self.code, "code"))
         object.__setattr__(self, "name", require_text(self.name, "name", maximum=120))
-        object.__setattr__(self, "currency", exponent_of(self.currency) and self.currency.upper())
+        exponent_of(self.currency)
+        object.__setattr__(self, "currency", self.currency.strip().upper())
         object.__setattr__(
             self, "notes", require_text(self.notes, "notes", maximum=2000, allow_empty=True)
         )

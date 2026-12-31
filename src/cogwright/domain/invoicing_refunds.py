@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from cogwright.domain.invoicing_credits import INVOICE_ENTITY
+from cogwright.domain.postings import posting_stamp
 from cogwright.specs.enums import InvoiceState
 from cogwright.specs.errors import MoneyError, RuleViolationError, ValidationError
 from cogwright.specs.ids import new_id
@@ -49,7 +50,7 @@ def preview_refund(
         paid_before=invoice.paid,
         refunding=amount,
         paid_after=invoice.paid - amount,
-        outstanding_after=invoice.total - (invoice.paid - amount) - invoice._credited,
+        outstanding_after=invoice.outstanding + amount,
     )
 
 
@@ -101,7 +102,7 @@ def refund(
             state = InvoiceState.PART_PAID
         else:
             state = InvoiceState.ISSUED
-        stamp = service.stamp()
+        stamp = posting_stamp(service.database, service.clock)
         updated = service._invoices.save(replace(invoice, paid=paid, state=state, updated_at=stamp))
         service._invoices.add_refund(
             refund_id=new_id(REFUND_PREFIX),
@@ -214,7 +215,7 @@ def write_off(
     with service.database.transaction():
         invoice = service._invoices.by_number(invoice_number)
         give_up = _write_off_amount(invoice, amount)
-        stamp = service.stamp()
+        stamp = posting_stamp(service.database, service.clock)
         updated = service._invoices.save(
             replace(
                 invoice,

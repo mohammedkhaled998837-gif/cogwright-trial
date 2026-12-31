@@ -15,9 +15,10 @@ to the hours and parts that produced it.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 
 from cogwright.domain.invoicing import InvoicingService
+from cogwright.domain.postings import posting_stamp, require_open
 from cogwright.domain.quoting import QuotingService
 from cogwright.specs.clock import Clock
 from cogwright.specs.enums import (
@@ -161,6 +162,11 @@ class BillingService(InvoicingService):
                 performed_on=performed_on,
                 recorded_at=self.stamp(),
             )
+            try:
+                day = date.fromisoformat(line.performed_on)
+            except ValueError as error:
+                raise ValidationError("work day must be YYYY-MM-DD") from error
+            require_open(self.database, day)
             self._labour.add(line)
             self.record(
                 actor=actor,
@@ -218,7 +224,7 @@ class BillingService(InvoicingService):
                 unit_price=part.unit_price,
                 unit_cost=part.unit_cost,
                 note=note,
-                recorded_at=self.stamp(),
+                recorded_at=posting_stamp(self.database, self.clock),
             )
             self._part_lines.add(line)
             self._parts.adjust_stock(part.id, -quantity, updated_at=self.stamp())
@@ -285,7 +291,23 @@ class BillingService(InvoicingService):
                 )
             part = self._parts.get(line.part_id)
             remaining = line.quantity - take
-            stamp = self.stamp()
+            stamp = posting_stamp(self.database, self.clock)
+            self.database.execute(
+                """INSERT INTO booking_returns
+                   (work_order_id,line_id,returned_at,booked_on,part_id,quantity,
+                    unit_price_minor,unit_cost_minor)
+                   VALUES (?,?,?,?,?,?,?,?)""",
+                (
+                    order.id,
+                    line.id,
+                    stamp,
+                    line.recorded_at,
+                    line.part_id,
+                    take,
+                    line.unit_price.minor,
+                    line.unit_cost.minor,
+                ),
+            )
             self._parts.adjust_stock(part.id, take, updated_at=stamp)
             if remaining == 0:
                 self._part_lines.delete(line.id)
@@ -349,6 +371,15 @@ class BillingService(InvoicingService):
                     line_id=line_id,
                     work_order_id=order.id,
                 )
+            stamp = posting_stamp(self.database, self.clock)
+            self.database.execute(
+                """INSERT INTO booking_returns
+                   (work_order_id,line_id,returned_at,booked_on,recorded_at,technician,rate_class,
+                    hours_hundredths,rate_minor)
+                   SELECT work_order_id,id,?,performed_on,recorded_at,technician,rate_class,
+                          hours_hundredths,rate_minor FROM work_order_labour WHERE id = ?""",
+                (stamp, line.id),
+            )
             self._labour.delete(line.id)
             self.record(
                 actor=actor,

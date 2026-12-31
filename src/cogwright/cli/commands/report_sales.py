@@ -86,7 +86,7 @@ def jobs_margin_command(
     with runtime_from(ctx) as runtime:
         service = runtime.reports()
         if by_site:
-            sites = service.job_margin_by_site(days=days)
+            sites = service.job_margin_by_site(days=days, since=since, until=until)
             if top is not None:
                 sites = sites[: checked_top(top)]
             _emit_site_margins(sites, as_json=as_json)
@@ -101,12 +101,12 @@ def jobs_margin_command(
             _emit_margin_months(months, as_json=as_json)
             return
         if by_customer:
-            accounts = service.job_margin_by_customer(days=days)
+            accounts = service.job_margin_by_customer(days=days, since=since, until=until)
             if top is not None:
                 accounts = accounts[: checked_top(top)]
             _emit_customer_margin(accounts, as_json, days)
             return
-        rows = service.job_margin(days=days)
+        rows = service.job_margin(days=days, since=since, until=until)
     if as_json:
         emit_json(
             [

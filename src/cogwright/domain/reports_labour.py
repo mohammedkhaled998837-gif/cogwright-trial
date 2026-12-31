@@ -30,9 +30,7 @@ class LabourReports(ReportBase):
         Not "revenue" in the billed sense: a job that has been worked and not yet invoiced
         counts here, because the hours were spent.
         """
-        row = self._queries.labour_revenue(since=self._since(days))
-        if row is None:
-            return LabourSummary(lines=0, hours=0.0, value=self._money(0))
+        row = self._queries.labour_revenue(since=self._since(days))[0]
         hundredths = int(row["hours_hundredths"] or 0)
         return LabourSummary(
             lines=int(row["lines"] or 0),

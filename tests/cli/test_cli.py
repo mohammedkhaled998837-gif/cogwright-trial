@@ -202,7 +202,7 @@ def test_doctor_reports_a_healthy_database(
     assert invoke(["doctor", "--json"]) == 0
     report = _json_out(capsys)
     assert report["ok"] is True
-    assert report["schema_version"] == 22
+    assert report["schema_version"] == 23
     assert report["pending_migrations"] == []
     assert report["audit"] == {"entries": 1, "ok": True, "first_broken_id": None}
     assert report["counts"]["customers"] == 1

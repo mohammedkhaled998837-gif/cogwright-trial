@@ -20,6 +20,7 @@ from cogwright.domain.report_types import (
     WarrantyPeriod,
 )
 from cogwright.domain.reports_money_helpers import period_label
+from cogwright.specs.clock import to_iso
 from cogwright.specs.errors import ValidationError
 from cogwright.specs.money import Money
 
@@ -116,20 +117,27 @@ class ValueReports:
             for row in self._queries.warranty_by_site(since=self._since(days))
         ]
 
-    def tax_collected(self, *, days: int = 90) -> tuple[Money, Money, Money]:
-        """Tax charged on the bills issued in the window, and what was credited off them.
+    def _value_window(
+        self, since: str | None, until: str | None, days: int
+    ) -> tuple[str | None, str | None]:
+        start, end = self._window(since, until)
+        if start is None and end is None:
+            start = self._since(days)
+        return start, end
 
-        Both sides are anchored to the invoice's issue date, not to when the credit note
-        was written. A bill from last quarter credited today would otherwise count its
-        credit in this window and not its charge, and "tax invoiced less tax credited"
-        came out negative for a shop that had charged nothing in the period.
-        """
-        row = self._queries.tax_collected(since=self._since(days))
+    def tax_collected(
+        self, *, days: int = 90, since: str | None = None, until: str | None = None
+    ) -> tuple[Money, Money, Money]:
+        """Tax charged and reversed on their respective posting days."""
+        start, end = self._value_window(since, until, days)
+        row = self._queries.tax_collected(since=start, until=end)[0]
         invoiced = self._money(0 if row is None else row["invoiced_minor"])
         credited = self._money(0 if row is None else row["credited_minor"])
         return invoiced, credited, Money(invoiced.minor - credited.minor, invoiced.currency)
 
-    def job_margin_by_site(self, *, days: int = 90) -> list[SiteMargin]:
+    def job_margin_by_site(
+        self, *, days: int = 90, since: str | None = None, until: str | None = None
+    ) -> list[SiteMargin]:
         """The margin per site, the biggest parts earner first.
 
         Labour is kept out of the margin, exactly as it is on the job and month views, because
@@ -137,6 +145,7 @@ class ValueReports:
         """
         if days < 1:
             raise ValidationError("the window must be at least one day", days=days)
+        start, end = self._value_window(since, until, days)
         return [
             SiteMargin(
                 customer_code=str(row["customer_code"]),
@@ -147,18 +156,13 @@ class ValueReports:
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
             )
-            for row in self._queries.job_margin_by_site(since=self._since(days))
+            for row in self._queries.job_margin_by_site(since=start, until=end)
         ]
 
     def job_margin_by_month(
         self, *, since: str | None = None, until: str | None = None
     ) -> list[MarginMonth]:
-        """The margin month by month, newest first, grouped by the month the job was opened.
-
-        A shop comparing this month with last wants one line per month rather than a list of
-        jobs, and the month is the month the work was taken in: that is when the hours and the
-        parts were committed, whatever month the bill went out in.
-        """
+        """Jobs opened, work booked and corrections recorded in each shop month."""
         start, end = self._window(since, until)
         return [
             MarginMonth(
@@ -203,12 +207,15 @@ class ValueReports:
             for period, rows in sorted(grouped.items(), reverse=True)
         ]
 
-    def job_margin_by_customer(self, *, days: int = 90) -> list[CustomerMargin]:
+    def job_margin_by_customer(
+        self, *, days: int = 90, since: str | None = None, until: str | None = None
+    ) -> list[CustomerMargin]:
         """The job margin added up per account, the account that earned most first.
 
         The per-job report answers "did this job pay"; this answers "which account does",
         which is the question a manager with a van and two fitters actually has.
         """
+        start, end = self._value_window(since, until, days)
         return [
             CustomerMargin(
                 customer_code=str(row["customer_code"]),
@@ -218,28 +225,23 @@ class ValueReports:
                 parts=self._money(row["parts_minor"]),
                 parts_cost=self._money(row["parts_cost_minor"]),
             )
-            for row in self._queries.job_margin_by_customer(since=self._since(days))
+            for row in self._queries.job_margin_by_customer(since=start, until=end)
         ]
 
     def revenue_by_customer(
         self,
         *,
-        days: int = 90,
+        days: int | None = 90,
         as_of: datetime | None = None,
         since: str | None = None,
         until: str | None = None,
     ) -> list[RevenueRow]:
-        """Invoiced, paid and owed per customer, for the bills issued in the window.
+        """Invoiced, paid and owed per customer, at the end of the window.
 
-        The window selects which invoices the row covers, by issue date. `paid` is
-        everything paid against those invoices whenever it was paid, and `outstanding` is
-        what is still owed on them now - so a bill issued inside the window and settled
-        after it is a row with money paid on it, which is what an operator asking "what
-        did this customer's work earn" wants. A payment is never counted twice: it belongs
-        to the invoice it settled.
+        Include the period's signed corrections and read balances at its end.
         """
         start, end = self._window(since, until)
-        if start is None:
+        if start is None and until is None and days is not None:
             start = self._since(days, as_of=as_of)
         return [
             RevenueRow(
@@ -250,25 +252,25 @@ class ValueReports:
                 paid=self._money(row["paid_minor"]),
                 outstanding=self._money(row["outstanding_minor"]),
             )
-            for row in self._queries.revenue_by_customer(since=start, until=end)
+            for row in self._queries.revenue_by_customer(
+                since=start, until=end, moment=to_iso(as_of) if as_of else None
+            )
         ]
 
     def revenue_by_site(
         self,
         *,
-        days: int = 90,
+        days: int | None = 90,
         as_of: datetime | None = None,
         since: str | None = None,
         until: str | None = None,
     ) -> list[SiteRevenue]:
-        """Invoiced, paid and owed per site, for the bills issued in the window.
+        """Invoiced, paid and owed per site, at the end of the window.
 
-        The same window rule as the account report: the window picks the bills by issue date,
-        paid and owed are those bills' current figures. The sites add up to the accounts,
-        because every bill was written for a job and every job names a site.
+        The same signed changes and cutoff apply to each site.
         """
         start, end = self._window(since, until)
-        if start is None:
+        if start is None and until is None and days is not None:
             start = self._since(days, as_of=as_of)
         return [
             SiteRevenue(
@@ -280,11 +282,15 @@ class ValueReports:
                 paid=self._money(row["paid_minor"]),
                 outstanding=self._money(row["outstanding_minor"]),
             )
-            for row in self._queries.revenue_by_site(since=start, until=end)
+            for row in self._queries.revenue_by_site(
+                since=start, until=end, moment=to_iso(as_of) if as_of else None
+            )
         ]
 
-    def job_margin(self, *, days: int = 90) -> list[JobMarginRow]:
-        """Booked labour and parts per job opened inside the window, and the margin.
+    def job_margin(
+        self, *, days: int = 90, since: str | None = None, until: str | None = None
+    ) -> list[JobMarginRow]:
+        """Jobs opened or worked on in the window, including reversals posted during it.
 
         A job with nothing booked against it is listed with zeros rather than hidden: it
         is a job that has earned nothing yet, which is worth seeing. The money is what was
@@ -292,7 +298,8 @@ class ValueReports:
         question, and confusing the two is how a shop thinks it has earned money it has not
         billed.
         """
-        rows = self._queries.job_margin(since=self._since(days))
+        start, end = self._value_window(since, until, days)
+        rows = self._queries.job_margin(since=start, until=end)
         return [
             JobMarginRow(
                 number=str(row["number"]),

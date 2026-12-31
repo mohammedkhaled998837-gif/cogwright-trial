@@ -22,6 +22,7 @@ from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_money_types import (
     RecoverySite,
 )
+from cogwright.specs.calendar import shop_date
 from cogwright.specs.errors import NoResultError
 
 
@@ -113,16 +114,18 @@ def recoveries_command(
     """Money that came back after the shop had given up on it, by account, site or age."""
     with runtime_from(ctx) as runtime:
         reports = runtime.reports()
+        if days is not None:
+            since = reports.window_start(since, until, days)
         if by_site:
             by_place = reports.recoveries_by_site(since=since, until=until)
             if min_amount is not None:
                 by_place = [row for row in by_place if row.recovered.minor >= _floor(min_amount)]
             if top is not None:
                 by_place = by_place[: checked_top(top)]
-            _emit_recovery_sites(by_place, as_json)
+            _emit_recovery_sites(by_place, as_json, runtime.clock.zone)
             return
         if by_age:
-            buckets = reports.recovered_by_age()
+            buckets = reports.recovered_by_age(since=since, until=until)
             if as_json:
                 emit_json(
                     [
@@ -162,7 +165,7 @@ def recoveries_command(
                 empty="nothing has been recovered",
             )
             return
-        rows = reports.recovery_totals(days=days, since=since, until=until)
+        rows = reports.recovery_totals(since=since, until=until)
         if min_amount is not None:
             rows = [row for row in rows if row.recovered.minor >= _floor(min_amount)]
         if top is not None:
@@ -198,7 +201,7 @@ def recoveries_command(
         raise NoResultError("nothing has been recovered")
 
 
-def _emit_recovery_sites(rows: list[RecoverySite], as_json: bool) -> None:
+def _emit_recovery_sites(rows: list[RecoverySite], as_json: bool, zone: str = "UTC") -> None:
     """One line per site: the account, the address, how many recoveries and how much."""
     if as_json:
         emit_json(
@@ -225,7 +228,7 @@ def _emit_recovery_sites(rows: list[RecoverySite], as_json: bool) -> None:
                     row.site_name,
                     str(row.recoveries),
                     row.recovered.render(),
-                    row.last_recovered_at[:10],
+                    shop_date(row.last_recovered_at, zone),
                 ]
                 for row in rows
             ],

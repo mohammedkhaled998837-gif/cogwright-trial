@@ -10,6 +10,7 @@ from cogwright.cli.boards import Board, emit_board
 from cogwright.cli.main_support import checked_top, runtime_from
 from cogwright.cli.render import emit_json, emit_table
 from cogwright.domain.report_money_types_chase import ChaseCustomer, ChaseSite
+from cogwright.specs.calendar import shop_date
 from cogwright.specs.errors import NoResultError, UsageError
 
 CHASE_PERIOD_BOARD = Board(
@@ -99,13 +100,13 @@ def chases_command(
             sites = service.chases_by_site(since=since, until=until)
             if top is not None:
                 sites = sites[: checked_top(top)]
-            _emit_chase_sites(sites, as_json)
+            _emit_chase_sites(sites, as_json, runtime.clock.zone)
             return
         if by_customer:
             accounts = service.chases_by_customer(since=since, until=until)
             if top is not None:
                 accounts = accounts[: checked_top(top)]
-            _emit_chase_customers(accounts, as_json)
+            _emit_chase_customers(accounts, as_json, runtime.clock.zone)
             return
         months = service.collections_by_month(since=since, until=until)
     if as_json:
@@ -134,7 +135,7 @@ def chases_command(
         raise NoResultError("no notices were sent in that window")
 
 
-def _emit_chase_customers(rows: list[ChaseCustomer], as_json: bool) -> None:
+def _emit_chase_customers(rows: list[ChaseCustomer], as_json: bool, zone: str = "UTC") -> None:
     """One line per account: notices sent, bills they went out about, and the last one.
 
     The bill count is printed beside the notice count because three notices about one bill and
@@ -166,7 +167,7 @@ def _emit_chase_customers(rows: list[ChaseCustomer], as_json: bool) -> None:
                     str(row.notices),
                     str(row.invoices),
                     row.chased.render(),
-                    row.last_chased_at[:10],
+                    shop_date(row.last_chased_at, zone),
                 ]
                 for row in rows
             ],
@@ -176,7 +177,7 @@ def _emit_chase_customers(rows: list[ChaseCustomer], as_json: bool) -> None:
         raise NoResultError("no notices were sent in that window")
 
 
-def _emit_chase_sites(rows: list[ChaseSite], as_json: bool) -> None:
+def _emit_chase_sites(rows: list[ChaseSite], as_json: bool, zone: str = "UTC") -> None:
     """One line per site: notices sent, the bills they were about, and when the last went."""
     if as_json:
         emit_json(
@@ -205,7 +206,7 @@ def _emit_chase_sites(rows: list[ChaseSite], as_json: bool) -> None:
                     str(row.notices),
                     str(row.invoices),
                     row.chased.render(),
-                    row.last_chased_at[:10],
+                    shop_date(row.last_chased_at, zone),
                 ]
                 for row in rows
             ],

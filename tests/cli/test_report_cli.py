@@ -2927,13 +2927,11 @@ def test_the_period_close_can_be_read_per_account(
     assert "WRITTEN OFF" in printed
     assert "ACME" in printed
 
-    # A window with nothing in it still names the account that owes money now: the balance is
-    # a position, and the position is a fact about today, not about the window.
-    assert invoke(["report", "close", "--by-customer", "--until", "2000-01-01", "--json"]) == 0
-    old = _json(capsys)
-    assert old[0]["invoices"] == 0
-    assert old[0]["invoiced"] == "0.00"
-    assert old[0]["written_off"] == "0.00"
+    # Before this account existed, no bill, balance or loss can bring it into the close.
+    assert invoke(["report", "close", "--by-customer", "--until", "2000-01-01", "--json"]) == 1
+    result = capsys.readouterr()
+    assert json.loads(result.out) == []
+    assert json.loads(result.err)["error"] == "no_result"
 
 
 def test_the_book_and_job_boards_can_be_capped(

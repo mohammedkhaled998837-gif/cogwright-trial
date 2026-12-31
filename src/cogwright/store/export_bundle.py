@@ -13,6 +13,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+from cogwright.specs.clock import Clock
 from cogwright.specs.errors import StorageError
 from cogwright.specs.targets import refuse_existing
 from cogwright.store.database import Database
@@ -28,7 +29,9 @@ class Bundle:
     empty: tuple[str, ...]
 
 
-def export_bundle(database: Database, directory: Path, *, force: bool = False) -> Bundle:
+def export_bundle(
+    database: Database, directory: Path, *, force: bool = False, clock: Clock | None = None
+) -> Bundle:
     """Write every entity into its own CSV under one directory.
 
     Every refusal happens before the first file is written. A bundle that stops halfway
@@ -37,7 +40,7 @@ def export_bundle(database: Database, directory: Path, *, force: bool = False) -
     planned: list[tuple[str, list[dict[str, str]]]] = []
     empty: list[str] = []
     for name in export_names():
-        rows = export_rows(database, name)
+        rows = export_rows(database, name, clock=clock)
         if not rows:
             empty.append(name)
             continue

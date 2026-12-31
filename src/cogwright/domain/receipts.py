@@ -13,6 +13,7 @@ from typing import Any
 
 from cogwright.domain.base import Service
 from cogwright.domain.invoicing import InvoicingService
+from cogwright.domain.postings import payment_reference, posting_stamp
 from cogwright.specs.clock import Clock
 from cogwright.specs.errors import MoneyError, RuleViolationError
 from cogwright.specs.ids import new_id
@@ -107,22 +108,32 @@ class ReceiptService(Service):
         self._invoices = InvoiceRepository(database)
         self._billing = InvoicingService(database, clock, audit)
 
-    def receipt(self, customer_id: str, *, actor: str, amount: Money) -> Receipt:
+    def receipt(
+        self,
+        customer_id: str,
+        *,
+        actor: str,
+        amount: Money,
+        on: str | None = None,
+        reference: str | None = None,
+    ) -> Receipt:
         """Apply one payment to the account's open invoices, oldest first."""
         actor = self.require_actor(actor)
         if amount.minor <= 0:
             raise MoneyError("a receipt must be a positive amount")
         with self.database.transaction():
+            stamp = posting_stamp(self.database, self.clock, on)
+            payment_reference(self.database, reference, stamp, actor)
             customer = self._customers.get(customer_id)
             open_invoices = self._open_invoices(customer.id, customer.code)
             self._owed(open_invoices, customer.code, amount)
-            allocations = self._spread(open_invoices, amount, actor)
+            allocations = self._spread(open_invoices, amount, actor, on)
             receipt = Receipt(
                 id=new_id(RECEIPT_PREFIX),
                 customer_code=customer.code,
                 amount=amount,
                 allocations=tuple(allocations),
-                received_at=self.stamp(),
+                received_at=stamp,
             )
             self.record(
                 actor=actor,
@@ -131,24 +142,38 @@ class ReceiptService(Service):
                 entity_id=customer.id,
                 payload={
                     "receipt": receipt.id,
+                    **({"received_at": stamp} if on else {}),
+                    **({"reference": reference} if reference else {}),
                     "amount": amount.render(),
                     "invoices": [allocation.invoice_number for allocation in allocations],
                 },
             )
         return receipt
 
-    def preview(self, customer_id: str, *, amount: Money) -> ReceiptPreview:
+    def preview(
+        self,
+        customer_id: str,
+        *,
+        amount: Money,
+        on: str | None = None,
+        reference: str | None = None,
+    ) -> ReceiptPreview:
         """Work out which invoices a receipt would settle, and write nothing."""
         if amount.minor <= 0:
             raise MoneyError("a receipt must be a positive amount")
         customer = self._customers.get(customer_id)
         open_invoices = self._open_invoices(customer.id, customer.code)
         owed = self._owed(open_invoices, customer.code, amount)
+        stamp = posting_stamp(self.database, self.clock, on)
+        payment_reference(self.database, reference, stamp)
+        allocations = tuple(self._plan(open_invoices, amount))
+        for item in allocations:
+            self._billing.preview_payment(item.invoice_number, amount=item.amount, on=on)
         return ReceiptPreview(
             customer_code=customer.code,
             amount=amount,
             owed_before=owed,
-            allocations=tuple(self._plan(open_invoices, amount)),
+            allocations=allocations,
         )
 
     def _open_invoices(self, customer_id: str, code: str) -> list[Invoice]:
@@ -195,7 +220,9 @@ class ReceiptService(Service):
             remaining = Money(remaining.minor - take, amount.currency)
         return planned
 
-    def _spread(self, open_invoices: list[Invoice], amount: Money, actor: str) -> list[Allocation]:
+    def _spread(
+        self, open_invoices: list[Invoice], amount: Money, actor: str, on: str | None
+    ) -> list[Allocation]:
         """Walk the open invoices in order, taking what each one still needs."""
         remaining = amount
         allocations: list[Allocation] = []
@@ -204,7 +231,7 @@ class ReceiptService(Service):
                 break
             take = min(remaining.minor, invoice.outstanding.minor)
             paid = self._billing.pay(
-                invoice.number, actor=actor, amount=Money(take, amount.currency)
+                invoice.number, actor=actor, amount=Money(take, amount.currency), on=on
             )
             allocations.append(
                 Allocation(

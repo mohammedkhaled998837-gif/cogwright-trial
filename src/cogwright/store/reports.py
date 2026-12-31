@@ -6,9 +6,8 @@ add it up, which is what keeps a report usable on a database with years of histo
 
 from __future__ import annotations
 
-import sqlite3
-
 from cogwright.store.database import Database
+from cogwright.store.movements import movement_report, projection
 from cogwright.store.reports_fleet import FleetQueries
 from cogwright.store.reports_job_margin import JobMarginQueries
 from cogwright.store.reports_margin import (
@@ -84,45 +83,18 @@ class ReportQueries(
 ):
     """Read-only aggregates over the shop's history."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, zone: str = "UTC") -> None:
+        self.zone = zone
         self._database = database
 
-    #: A released job, with the instant the shop let it go. The audit trail is the only place
-    #: the release is recorded with a time, so both grouped reports read it from there rather
-    #: than guessing from the state column.
-
-    def quotations_by_month(self, *, since: str | None, until: str | None) -> list[sqlite3.Row]:
-        """Quotations raised each month, and how many of them were taken up.
-
-        Grouped by the month the quotation was raised, not the month it was decided: the
-        question this answers is how much work the shop priced that month, and how much of it
-        came back. Superseded revisions are left out, because a re-priced quotation is one
-        decision the shop made, not two.
-        """
-        clauses = ["q.state != 'superseded'"]
-        params: list[str] = []
-        if since is not None:
-            clauses.append("q.created_at >= ?")
-            params.append(since)
-        if until is not None:
-            clauses.append("q.created_at < ?")
-            params.append(until)
-        where = " WHERE " + " AND ".join(clauses)
-        return self._database.query(
-            f"""
-            SELECT substr(q.created_at, 1, 7) AS month,
-                   count(*) AS quotations,
-                   sum(q.total_minor) AS quoted_minor,
-                   sum(CASE WHEN q.state = 'accepted' THEN 1 ELSE 0 END) AS accepted,
-                   sum(CASE WHEN q.state = 'accepted' THEN q.total_minor ELSE 0 END) AS won_minor,
-                   sum(CASE WHEN q.state = 'declined' THEN 1 ELSE 0 END) AS declined
-              FROM quotations q
-            {where}
-             GROUP BY month
-             ORDER BY month DESC
-            """,
-            tuple(params),
-        )
+    quotations_by_month = movement_report(
+        projection("""
+        SELECT month, sum(priced) AS quotations, sum(total_minor) AS quoted_minor,
+               sum(accepted) AS accepted, sum(won_minor) AS won_minor,
+               sum(declined) AS declined
+          FROM pricing GROUP BY month ORDER BY month DESC
+    """)
+    )
 
     open_quotations_by_site = statement(
         _OPEN_QUOTATIONS_BY_SITE_SQL,

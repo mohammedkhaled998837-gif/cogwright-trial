@@ -11,6 +11,7 @@ from __future__ import annotations
 import sqlite3
 
 from cogwright.store.database import Database
+from cogwright.store.movements import missing_dates
 
 #: One query per total: the invoice's figure, and the sum of the rows behind it.
 _TOTALS: tuple[tuple[str, str], ...] = (
@@ -53,13 +54,35 @@ _TOTALS: tuple[tuple[str, str], ...] = (
 
 def money_problems(database: Database) -> list[str]:
     """Every invoice whose running total disagrees with the rows behind it."""
-    found: list[str] = []
+    found = missing_dates(database)
     for label, query in _TOTALS:
         for row in database.query(query):
             recorded = int(row["recorded"])
             from_rows = int(row["from_rows"])
             if recorded != from_rows:
                 found.append(f"{row['number']}: {label} is {recorded} but its rows say {from_rows}")
+    for row in database.query(
+        """SELECT w.number,q.revision,q.state FROM quotations q
+             JOIN work_orders w ON w.id=q.work_order_id
+            WHERE (q.state<>'draft' AND q.issued_at IS NULL)
+               OR (q.state='accepted' AND q.accepted_at IS NULL)
+               OR (q.state='declined' AND q.declined_at IS NULL)
+               OR (q.state='superseded' AND q.superseded_at IS NULL)"""
+    ):
+        found.append(
+            f"{row['number']} quote {row['revision']}: incomplete dates "
+            f"for {row['state']} quotation in documents and audit trail"
+        )
+    for row in database.query(
+        """SELECT w.number,a.action,a.at FROM legacy_returns r
+             JOIN audit_log a ON a.id=r.audit_id JOIN work_orders w ON w.id=a.entity_id
+            ORDER BY a.id"""
+    ):
+        detail = "original work day" if row["action"] == "labour.unbook" else "original line cost"
+        found.append(
+            f"{row['number']} {row['action']} at {row['at']}: "
+            f"{detail} missing from the old return record"
+        )
     return found
 
 

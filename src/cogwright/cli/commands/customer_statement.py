@@ -14,7 +14,9 @@ from cogwright.cli.commands.customer import customer_group
 from cogwright.cli.main_support import runtime_from
 from cogwright.cli.render import emit_json, emit_lines, emit_table
 from cogwright.cli.targets import refuse_existing
+from cogwright.specs.clock import day_of, from_iso
 from cogwright.specs.errors import NoResultError, StorageError
+from cogwright.specs.money import Money
 
 
 @customer_group.command("statement")
@@ -65,6 +67,7 @@ def statement_command(
             if reference.startswith("cus_")
             else customers.by_code(reference)
         )
+        zone = runtime.clock.zone
         statement = runtime.statements().statement(
             customer.id, since=since, as_of=as_of, until=until
         )
@@ -75,13 +78,13 @@ def statement_command(
         raise NoResultError("nothing has moved on that account")
     if target is not None:
         refuse_existing(target, force=force)
-        _write_statement(statement, target)
+        _write_statement(statement, target, zone)
         return
     emit_table(
         ["WHEN", "KIND", "REFERENCE", "DEBIT", "CREDIT", "BALANCE"],
         [
             [
-                line.when[:10],
+                day_of(from_iso(line.when), zone).isoformat(),
                 line.kind,
                 line.reference,
                 line.debit.render() if line.debit.minor else "",
@@ -110,7 +113,7 @@ def statement_command(
         )
 
 
-def _write_statement(statement: Any, target: Path) -> None:
+def _write_statement(statement: Any, target: Path, zone: str) -> None:
     """Write the statement as CSV, with the opening balance and the totals beneath it.
 
     Written beside the target and renamed into place, so a failure halfway leaves no file that
@@ -119,7 +122,7 @@ def _write_statement(statement: Any, target: Path) -> None:
     temporary = target.with_name(f".{target.name}.writing")
     rows = [
         {
-            "when": line.when[:10],
+            "when": day_of(from_iso(line.when), zone).isoformat(),
             "kind": line.kind,
             "reference": line.reference,
             "debit": line.debit.render() if line.debit.minor else "",
@@ -149,8 +152,14 @@ def _write_statement(statement: Any, target: Path) -> None:
                     "when": "total",
                     "kind": "",
                     "reference": statement.customer_code,
-                    "debit": statement.invoiced.render(),
-                    "credit": statement.paid.render(),
+                    "debit": sum(
+                        (line.debit for line in statement.lines),
+                        Money.zero(statement.currency),
+                    ).render(),
+                    "credit": sum(
+                        (line.credit for line in statement.lines),
+                        Money.zero(statement.currency),
+                    ).render(),
                     "balance": statement.outstanding.render(),
                 }
             )

@@ -20,7 +20,7 @@ from cogwright.domain.report_money_types import (
     RevenueMonth,
     RevenuePeriod,
 )
-from cogwright.specs.calendar import as_of_moment
+from cogwright.specs.calendar import cap_window, report_cutoff
 from cogwright.specs.errors import NoResultError, UsageError
 from cogwright.specs.money import Money
 
@@ -116,13 +116,15 @@ def revenue_command(
 ) -> None:
     """Invoiced, paid and owed per customer; `--by-quarter` and `--by-year` add the months up.
 
-    The window selects bills by issue date. Paid and owed are those bills' current
-    figures, whenever the money moved.
+    The window includes signed corrections and cash on their posting days. Outstanding
+    is measured at the end of the window.
     """
-    as_of = as_of_moment(as_of_text)
     if sum((by_month, by_quarter, by_year)) > 1:
         raise UsageError("one period at a time: --by-month, --by-quarter or --by-year")
     with runtime_from(ctx) as runtime:
+        as_of = report_cutoff(as_of_text, runtime.clock.zone)
+        if by_month or by_quarter or by_year:
+            until = cap_window(until, as_of, runtime.clock.zone)
         reports = runtime.reports()
         if by_month:
             _emit_revenue_months(reports.revenue_by_month(since=since, until=until), as_json)

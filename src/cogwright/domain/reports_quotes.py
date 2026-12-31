@@ -67,10 +67,8 @@ class QuoteReports:
     ) -> list[QuoteMonth]:
         """Quotations raised each month, and how much of what was priced came back.
 
-        Read from the month the quotation was raised, so a quote priced in March and accepted
-        in May is March's work won. A superseded revision is left out of the count: re-pricing
-        the same job is one decision, and counting it twice would make the shop look busier
-        than it was.
+        Pricing, replacement, acceptance and refusal each count on their own day.
+        A new revision reverses the quoted value of the one it replaces.
         """
         start, end = self._window(since, until)
         return [
@@ -176,5 +174,7 @@ class QuoteReports:
                 due_at=str(row["due_at"]),
                 due=self._money(row["due_minor"]),
             )
-            for row in self._queries.overdue_invoices(today=today)
+            for row in self._queries.overdue_invoices(
+                today=today, moment=to_iso(as_of) if as_of else None
+            )
         ]

@@ -8,10 +8,17 @@ from pathlib import Path
 
 import pytest
 
-from cogwright.specs.clock import FixedClock
+from cogwright.specs.clock import FixedClock, SystemClock
 from cogwright.store.audit import AuditTrail
 from cogwright.store.database import Database, DatabaseConfig
 from cogwright.store.migrations import apply
+from tests.desk_day import desk_now
+
+
+@pytest.fixture(autouse=True)
+def desk_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(SystemClock, "now", lambda _clock: desk_now())
+
 
 #: 2026-03-04T05:06:07.890Z, the instant every deterministic test runs at.
 FIXED_INSTANT = datetime(2026, 3, 4, 5, 6, 7, 890_000, tzinfo=timezone.utc)

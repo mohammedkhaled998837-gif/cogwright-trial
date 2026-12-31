@@ -208,6 +208,8 @@ class Invoice:
     @property
     def outstanding(self) -> Money:
         """What the customer still owes, after payments, credit notes and write-offs."""
+        if self.state is InvoiceState.VOID:
+            return Money.zero(self.currency)
         return self.total - self.paid - self._credited - self._written_off
 
     def settled_by(self, paid: Money, credited: Money) -> bool:

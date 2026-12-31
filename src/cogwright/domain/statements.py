@@ -18,7 +18,20 @@ from cogwright.specs.errors import ValidationError
 from cogwright.specs.money import Money
 from cogwright.store.collections import ChaseRepository
 from cogwright.store.customers import CustomerRepository
-from cogwright.store.invoicing import InvoiceRepository
+from cogwright.store.movements import movements as dated_movements
+
+
+@dataclass(frozen=True)
+class _Entry:
+    when: str
+    kind: str
+    reference: str
+    debit: int
+    credit: int
+
+    @property
+    def delta(self) -> int:
+        return self.debit - self.credit
 
 
 @dataclass(frozen=True)
@@ -99,7 +112,6 @@ class StatementService(Service):
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._customers = CustomerRepository(self.database)
-        self._invoices = InvoiceRepository(self.database)
         self._chases = ChaseRepository(self.database)
 
     def statement(
@@ -128,46 +140,35 @@ class StatementService(Service):
         if since is not None and until is not None and since >= until:
             raise ValidationError("the window ends before it starts", since=since, until=until)
 
-        movements = self._movements(customer.id)
-        if until is not None:
-            # Exclusive of the day itself, so a statement "to the first of April" stops before
-            # it: the money that moved on the first belongs to the next statement.
-            movements = [
-                movement
-                for movement in movements
-                if day_of(from_iso(movement[0]), self.clock.zone) < date.fromisoformat(until)
-            ]
-        if as_of is not None:
-            # The whole of the day is included: a statement "as at the 4th" is written at the
-            # end of the 4th, not at its first minute.
-            limit = f"{as_of}T23:59:59.999Z"
-            movements = [movement for movement in movements if movement[0] <= limit]
+        start, end, last = (_day(value) for value in (since, until, as_of))
         opening_minor = 0
-        kept: list[tuple[str, int, str, str, int]] = []
-        for when, order, kind, reference, delta in movements:
-            if since is not None and day_of(from_iso(when), self.clock.zone) < date.fromisoformat(
-                since
-            ):
-                opening_minor += delta
+        kept: list[_Entry] = []
+        for entry in self._movements(customer.id):
+            day = day_of(from_iso(entry.when), self.clock.zone)
+            if (end and day >= end) or (last and day > last):
+                continue
+            if start and day < start:
+                opening_minor += entry.delta
             else:
-                kept.append((when, order, kind, reference, delta))
+                kept.append(entry)
 
         balance = opening_minor
         lines: list[StatementLine] = []
-        for when, _, kind, reference, delta in kept:
-            balance += delta
+        for entry in kept:
+            balance += entry.delta
             lines.append(
                 StatementLine(
-                    when=when,
-                    kind=kind,
-                    reference=reference,
-                    debit=Money(max(delta, 0), currency),
-                    credit=Money(max(-delta, 0), currency),
+                    when=entry.when,
+                    kind=entry.kind,
+                    reference=entry.reference,
+                    debit=Money(entry.debit, currency),
+                    credit=Money(entry.credit, currency),
                     balance=Money(balance, currency),
                 )
             )
-        invoiced = sum(line.debit.minor for line in lines)
-        paid = sum(line.credit.minor for line in lines)
+        invoiced = sum(e.delta for e in kept if e.kind in {"invoice", "void", "credit"})
+        paid = sum(e.credit for e in kept if e.kind in {"payment", "recovery"})
+        paid -= sum(e.debit for e in kept if e.kind == "refund")
         notices = sum(1 for line in lines if line.kind == "notice")
         write_off_lines = [line for line in lines if line.kind == "write-off"]
         recovery_lines = [line for line in lines if line.kind == "recovery"]
@@ -187,97 +188,35 @@ class StatementService(Service):
             write_offs=write_offs,
             recoveries=recoveries,
             given_up=Money(sum(line.credit.minor for line in write_off_lines), currency),
-            came_back=Money(sum(line.credit.minor for line in recovery_lines), currency),
+            came_back=Money(sum(line.debit.minor for line in recovery_lines), currency),
             until=until,
         )
 
-    def _movements(self, customer_id: str) -> list[tuple[str, int, str, str, int]]:
-        """Every movement as (when, tie-break, kind, reference, signed minor units).
-
-        The tie-break keeps an invoice ahead of a payment made in the same millisecond,
-        so the running balance never shows a payment before the bill it paid.
-        """
-        movements: list[tuple[str, int, str, str, int]] = []
-        for invoice in self._invoices.all_for_customer(customer_id):
-            movements.append(
-                (
-                    invoice.issued_at or invoice.created_at,
-                    0,
-                    "invoice",
-                    invoice.number,
-                    invoice.total.minor,
-                )
-            )
-        # A recovery is a payment that came after a write-off: the same money, so it is shown
-        # once, under the name that explains why it arrived late.
-        recoveries = self._invoices.recoveries_for_customer(customer_id)
-        recovered_payments = {str(row["payment_id"]) for row in recoveries}
-        for row in self._invoices.payments_for_customer(customer_id):
-            if str(row["id"]) in recovered_payments:
-                continue
-            movements.append(
-                (
-                    str(row["paid_at"]),
-                    1,
-                    "payment",
-                    str(row["invoice_number"]),
-                    -int(row["amount_minor"]),
-                )
-            )
-        for row in self._invoices.refunds_for_customer(customer_id):
-            movements.append(
-                (
-                    str(row["refunded_at"]),
-                    1,
-                    "refund",
-                    str(row["invoice_number"]),
-                    int(row["amount_minor"]),
-                )
-            )
-        for row in self._invoices.credit_notes_for_customer(customer_id):
-            movements.append(
-                (
-                    str(row["credited_at"]),
-                    1,
-                    "credit",
-                    str(row["invoice_number"]),
-                    -int(row["amount_minor"]),
-                )
-            )
-        # A write-off is shown as the amount the invoice carries today, at the moment of the
-        # latest decision: money that came back afterwards has already reduced it, and showing
-        # the original figure beside the recovery would subtract the same money twice.
-        given_up: dict[str, tuple[str, int]] = {}
-        for row in self._invoices.write_offs_for_customer(customer_id):
-            number = str(row["invoice_number"])
-            when = str(row["written_off_at"])
-            latest, _ = given_up.get(number, ("", 0))
-            given_up[number] = (max(when, latest), 0)
-        for invoice in self._invoices.all_for_customer(customer_id):
-            if invoice.number in given_up and invoice.written_off_amount.minor > 0:
-                movements.append(
-                    (
-                        given_up[invoice.number][0],
-                        1,
-                        "write-off",
-                        invoice.number,
-                        -invoice.written_off_amount.minor,
-                    )
-                )
-        for row in recoveries:
-            # Named apart because it came after the shop had given up on the bill.
-            movements.append(
-                (
-                    str(row["recovered_at"]),
-                    1,
-                    "recovery",
-                    str(row["invoice_number"]),
-                    -int(row["amount_minor"]),
-                )
-            )
+    def _movements(self, customer_id: str) -> list[_Entry]:
+        entries: list[_Entry] = []
+        for row in dated_movements(self.database, zone=self.clock.zone, account=customer_id):
+            kind = str(row["kind"])
+            delta = int(row["delta"])
+            # The recovered share both reinstates and settles debt. Print it once,
+            # with both sides visible, leaving ordinary cash on the payment line.
+            if kind == "payment":
+                delta += int(row["matched"])
+                if not delta:
+                    continue
+            credit = max(-delta, 0)
+            if kind == "recovery" and row["paired"]:
+                credit = delta
+            entries.append(_Entry(row["at"], kind, row["number"], max(delta, 0), credit))
         for chase in self._chases.for_customer(customer_id):
-            movements.append(
-                (chase.chased_at, 2, "notice", f"{chase.invoice_number} {chase.step_code}", 0)
+            entries.append(
+                _Entry(chase.chased_at, "notice", f"{chase.invoice_number} {chase.step_code}", 0, 0)
             )
-        movements.sort(key=lambda movement: (movement[0], movement[1], movement[3]))
-        return movements
+        entries.sort(key=lambda entry: (entry.when, entry.kind == "notice"))
+        return entries
+
+
+def _day(value: str | None) -> date | None:
+    try:
+        return date.fromisoformat(value) if value else None
+    except ValueError as invalid:
+        raise ValidationError("expected a date like 2026-03-04", value=value) from invalid

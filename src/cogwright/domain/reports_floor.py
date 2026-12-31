@@ -50,8 +50,8 @@ class FloorReports(WipReports, FleetReports):
         )
 
     def collection_days(self, *, days: int = 365) -> CollectionDays:
-        """How long the shop waits to be paid, over the invoices issued in the window."""
-        row = self._queries.collection_days(since=self._since(days))
+        """How long the shop waits to be paid, for first receipts in the window."""
+        row = self._queries.collection_days(since=self._since(days))[0]
         if row is None or int(row["paid_invoices"] or 0) == 0:
             return CollectionDays(paid_invoices=0, average_days=0.0, worst_days=0.0)
         return CollectionDays(

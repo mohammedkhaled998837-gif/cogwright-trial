@@ -176,7 +176,7 @@ def parts_command(
             _emit_parts_customers(accounts, as_json=as_json)
             return
         if by_class:
-            classes = service.margin_by_class(days=days)
+            classes = service.margin_by_class(days=days, since=since, until=until)
             if top is not None:
                 classes = classes[: checked_top(top)]
             _emit_parts_classes(classes, as_json)
@@ -186,7 +186,7 @@ def parts_command(
                 service.parts_margin_by_month(since=since, until=until), as_json=as_json
             )
             return
-        rows = service.margin_by_class(days=days)
+        rows = service.margin_by_class(days=days, since=since, until=until)
     if top is not None:
         rows = rows[: checked_top(top)]
     _emit_parts_classes(rows, as_json)

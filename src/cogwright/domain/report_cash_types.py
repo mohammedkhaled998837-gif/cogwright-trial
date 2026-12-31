@@ -68,6 +68,7 @@ class CashSiteRow:
     refunds: int
     refunded: Money
     net: Money
+    customer_code: str = ""
 
 
 @dataclass(frozen=True)

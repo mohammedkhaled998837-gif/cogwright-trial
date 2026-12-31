@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from cogwright.store.database import Database
+from cogwright.store.movements import movement_report, projection
 from cogwright.store.statements import statement
 
 _CUSTOMER_SCORECARDS_SQL = """
@@ -12,10 +13,11 @@ SELECT c.code AS customer_code,
        count(DISTINCT CASE WHEN w.state NOT IN ('released', 'invoiced', 'closed',
                                                 'cancelled')
                            THEN w.id END) AS open_jobs,
-       coalesce(sum(DISTINCT CASE WHEN i.state NOT IN ('draft', 'void')
-                                  THEN i.total_minor END), 0) AS invoiced_minor,
-       coalesce(sum(DISTINCT CASE WHEN i.state NOT IN ('draft', 'void')
-                                  THEN i.total_minor - i.paid_minor END), 0)
+       coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
+                                  THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor,
+       coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
+                                  THEN i.total_minor - i.paid_minor - i.credited_minor
+                                       - i.written_off_minor END), 0)
            AS owed_minor,
        max(w.opened_at) AS last_job_at
   FROM customers c
@@ -25,22 +27,13 @@ SELECT c.code AS customer_code,
  ORDER BY invoiced_minor DESC, c.code
 """
 
-_ACCOUNTS_BY_MONTH_SQL = """
-SELECT substr(c.created_at, 1, 7) AS month,
+_ACCOUNTS_BY_MONTH_SQL = projection("""
+SELECT substr(shop_day(c.created_at,:zone),1,7) AS month,
        count(*) AS accounts,
-       sum(CASE WHEN EXISTS (
-               SELECT 1
-                 FROM work_orders w
-                 JOIN invoices i ON i.work_order_id = w.id
-                WHERE w.customer_id = c.id
-                  AND i.state NOT IN ('draft', 'void')
-                  AND substr(coalesce(i.issued_at, i.created_at), 1, 7)
-                      = substr(c.created_at, 1, 7)
-           ) THEN 1 ELSE 0 END) AS billed
-  FROM customers c
- GROUP BY month
- ORDER BY month DESC
-"""
+       sum(EXISTS(SELECT 1 FROM movements m WHERE m.customer_id = c.id AND kind = 'invoice'
+                    AND period = substr(shop_day(c.created_at,:zone),1,7))) AS billed
+  FROM customers c GROUP BY month ORDER BY month DESC
+""")
 
 _WORK_BY_SITE_SQL = """
 SELECT c.code AS customer_code,
@@ -50,8 +43,8 @@ SELECT c.code AS customer_code,
        count(DISTINCT CASE WHEN w.state NOT IN ('released', 'invoiced', 'closed',
                                                 'cancelled')
                            THEN w.id END) AS open_jobs,
-       coalesce(sum(DISTINCT CASE WHEN i.state NOT IN ('draft', 'void')
-                                  THEN i.total_minor END), 0) AS invoiced_minor
+       coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
+                                  THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor
   FROM sites s
   JOIN customers c ON c.id = s.customer_id
   LEFT JOIN work_orders w ON w.site_id = s.id
@@ -76,8 +69,8 @@ SELECT c.code AS customer_code,
        count(DISTINCT u.id) AS units,
        count(DISTINCT CASE WHEN u.status = 'in_service' THEN u.id END) AS in_service,
        count(DISTINCT w.id) AS jobs,
-       coalesce(sum(DISTINCT CASE WHEN i.state NOT IN ('draft', 'void')
-                                  THEN i.total_minor END), 0) AS invoiced_minor
+       coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
+                                  THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor
   FROM sites s
   JOIN customers c ON c.id = s.customer_id
   LEFT JOIN equipment_units u ON u.site_id = s.id
@@ -93,8 +86,8 @@ SELECT m.manufacturer AS manufacturer,
        count(DISTINCT u.id) AS units,
        count(DISTINCT CASE WHEN u.status = 'in_service' THEN u.id END) AS in_service,
        count(DISTINCT w.id) AS jobs,
-       coalesce(sum(DISTINCT CASE WHEN i.state NOT IN ('draft', 'void')
-                                  THEN i.total_minor END), 0) AS invoiced_minor
+       coalesce(sum(CASE WHEN i.state NOT IN ('draft', 'void')
+                                  THEN i.total_minor - i.credited_minor END), 0) AS invoiced_minor
   FROM equipment_models m
   LEFT JOIN equipment_units u ON u.model_id = m.id
   LEFT JOIN work_orders w ON w.unit_id = u.id
@@ -170,11 +163,7 @@ class FleetQueries:
         "One line per account: the work it brought, what is still open, what it was billed.",
     )
 
-    accounts_by_month = statement(
-        _ACCOUNTS_BY_MONTH_SQL,
-        lambda: (),
-        "Accounts opened each month, and how many of them were billed in that same month.",
-    )
+    accounts_by_month = movement_report(_ACCOUNTS_BY_MONTH_SQL)
 
     work_by_site = statement(
         _WORK_BY_SITE_SQL,

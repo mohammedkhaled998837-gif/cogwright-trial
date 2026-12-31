@@ -15,6 +15,8 @@ from cogwright.domain.report_money_types import (
 )
 from cogwright.domain.reports_book import BookReads
 from cogwright.domain.reports_period import PeriodReports
+from cogwright.specs.calendar import cap_window, report_cutoff_before
+from cogwright.specs.clock import Clock
 from cogwright.specs.money import Money
 
 
@@ -22,6 +24,7 @@ class CloseReports(PeriodReports, BookReads):
     """The close and the book, mixed into the report service."""
 
     #: Supplied by the report service this is mixed into.
+    clock: Clock
     _window: Any
     aging_by_site: Any
     cash_by_month: Any
@@ -56,7 +59,9 @@ class CloseReports(PeriodReports, BookReads):
         movements over the window. A site that only appears on the movement side still prints,
         because a site the shop gave up on and never billed again is a real line.
         """
+        until = cap_window(until, as_of, self.clock.zone)
         start, end = self._window(since, until)
+        as_of = report_cutoff_before(until, self.clock.zone) or as_of
         owed = {(row.customer_code, row.site_code): row for row in self.aging_by_site(as_of=as_of)}
         given_up = {
             (row.customer_code, row.site_code): row

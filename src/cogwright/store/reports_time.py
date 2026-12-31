@@ -2,9 +2,8 @@
 
 from __future__ import annotations
 
-import sqlite3
-
 from cogwright.store.database import Database
+from cogwright.store.movements import movement_report, projection
 from cogwright.store.statements import statement, statement_one
 
 _TURNAROUND_SQL = """
@@ -107,92 +106,33 @@ class TimeQueries:
     Both read from the same released-job subquery, so a release means one thing.
     """
 
-    def collection_days_by_customer(self, *, since: str) -> list[sqlite3.Row]:
-        """How long each account takes to pay, the slowest first.
+    collection_days_by_customer = movement_report(
+        projection("""
+        SELECT c.code AS customer_code, c.name AS customer_name, count(*) AS paid_invoices,
+               avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
+               max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
+          FROM first_payments p JOIN customers c ON c.id = p.customer_id
+         GROUP BY c.id ORDER BY average_days DESC, c.code
+    """)
+    )
 
-        The shop average hides the account that pays in ninety days and the one that pays in
-        nine, and it is the first that decides whether a credit line is worth keeping open.
-        """
-        return self._database.query(
-            """
-                SELECT c.code AS customer_code,
-                       c.name AS customer_name,
-                       count(*) AS paid_invoices,
-                       avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
-                       max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
-                  FROM (
-                        SELECT i.id AS id,
-                               w.customer_id AS customer_id,
-                               i.issued_at AS issued_at,
-                               (SELECT min(p.paid_at)
-                                  FROM invoice_payments p
-                                 WHERE p.invoice_id = i.id) AS first_paid_at
-                          FROM invoices i
-                          JOIN work_orders w ON w.id = i.work_order_id
-                         WHERE i.issued_at >= ?
-                  ) paid
-                  JOIN customers c ON c.id = paid.customer_id
-                 WHERE first_paid_at IS NOT NULL
-                 GROUP BY c.id
-                 ORDER BY average_days DESC, c.code
-                """,
-            (since,),
-        )
+    collection_days = movement_report(
+        projection("""
+        SELECT count(*) AS paid_invoices,
+               avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
+               max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
+          FROM first_payments
+    """)
+    )
 
-    def collection_days(self, *, since: str) -> sqlite3.Row | None:
-        """How long the shop waits for its money, from the day the bill went out.
-
-        The first payment is the one measured: an invoice paid in two goes still took the
-        same time to start coming in, and averaging the payments would count the second one
-        as if the shop had been waiting for it twice.
-        """
-        return self._database.query_one(
-            """
-                SELECT count(*) AS paid_invoices,
-                       avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
-                       max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
-                  FROM (
-                        SELECT i.id AS id,
-                               i.issued_at AS issued_at,
-                               (SELECT min(p.paid_at)
-                                  FROM invoice_payments p
-                                 WHERE p.invoice_id = i.id) AS first_paid_at
-                          FROM invoices i
-                         WHERE i.issued_at >= ?
-                  )
-                 WHERE first_paid_at IS NOT NULL
-                """,
-            (since,),
-        )
-
-    def collection_days_by_month(self, *, since: str) -> list[sqlite3.Row]:
-        """How long the shop waited to be paid, month by month, from the day each bill went out.
-
-        The month is the month the bill was issued in, so a slow month cannot be blamed on the
-        month the money happened to arrive. The shop average answers whether the money is slow;
-        this answers whether it is getting slower.
-        """
-        return self._database.query(
-            """
-                SELECT substr(issued_at, 1, 7) AS month,
-                       count(*) AS paid_invoices,
-                       avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
-                       max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
-                  FROM (
-                        SELECT i.id AS id,
-                               i.issued_at AS issued_at,
-                               (SELECT min(p.paid_at)
-                                  FROM invoice_payments p
-                                 WHERE p.invoice_id = i.id) AS first_paid_at
-                          FROM invoices i
-                         WHERE i.issued_at >= ?
-                  )
-                 WHERE first_paid_at IS NOT NULL
-                 GROUP BY month
-                 ORDER BY month DESC
-                """,
-            (since,),
-        )
+    collection_days_by_month = movement_report(
+        projection("""
+        SELECT substr(shop_day(first_paid_at,:zone),1,7) AS month, count(*) AS paid_invoices,
+               avg(julianday(first_paid_at) - julianday(issued_at)) AS average_days,
+               max(julianday(first_paid_at) - julianday(issued_at)) AS worst_days
+          FROM first_payments GROUP BY month ORDER BY month DESC
+    """)
+    )
 
     turnaround = statement_one(
         _TURNAROUND_SQL,
