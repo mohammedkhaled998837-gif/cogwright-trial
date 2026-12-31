@@ -192,7 +192,8 @@ SELECT m.*, coalesce(r.amount_minor,0) AS matched,
   LEFT JOIN invoice_recoveries link ON m.kind='recovery' AND link.id=m.id
   LEFT JOIN invoice_payments p ON p.id=link.payment_id
  ORDER BY m.at, m.number,
-          CASE m.kind WHEN 'invoice' THEN 0 WHEN 'void' THEN 2 ELSE 1 END,
+          CASE m.kind WHEN 'invoice' THEN 0 WHEN 'write-off' THEN 1 WHEN 'refund' THEN 3
+                      WHEN 'void' THEN 4 ELSE 2 END,
           substr(m.id,5), m.kind
 
 """)

@@ -28,6 +28,8 @@ All notable changes to Cogwright are recorded here. The format follows
 ### Fixed
 
 - Days and months follow the shop's time zone, also when the clocks change.
+- Movements recorded at the same instant are listed in a fixed order: a payment stands before the
+  refund that gives it back.
 - The period close by site keeps two accounts apart when their sites share a code.
 - Currencies without decimals, and those with three, are accepted and printed correctly.
 - The runtime works on Windows: the time zone list is installed with the program.
